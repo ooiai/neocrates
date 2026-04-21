@@ -1,7 +1,7 @@
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;

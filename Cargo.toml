@@ -1,6 +1,6 @@
 [package]
 name = "neocrates"
-version = "0.1.45"
+version = "0.1.46"
 authors = ["hamerkillers@gmail.com"]
 edition = "2024"
 description = "A comprehensive Rust library for various utilities and helpers"
@@ -112,7 +112,7 @@ urlencoding = { version = "2.1.3", optional = true }
 
 # Database
 diesel = { version = "2", features = ["chrono", "serde_json"], optional = true }
-deadpool = { version = "0.13", optional = true }
+deadpool = { version = "0.12", optional = true }
 deadpool-diesel = { version = "0.6", features = ["postgres"], optional = true }
 diesel_migrations = { version = "2", optional = true }
 sqlx = { version = "0.8", features = [

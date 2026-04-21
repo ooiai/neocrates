@@ -1,7 +1,7 @@
 use anyhow::{Error, Result, anyhow};
 use chrono::prelude::*;
 use hmac::digest::CtOutput;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use reqwest::header;
 use reqwest::header::HeaderMap;
 use serde::{Deserialize, Serialize};
@@ -109,7 +109,7 @@ impl Tencent {
             CONTENT_TYPE,
             HOST,
             action.to_lowercase(),
-            format!("{:x}", hashed_request_payload).to_lowercase()
+            format!("{}", hex::encode(hashed_request_payload)).to_lowercase()
         );
         // ************* Step 2: Build the string to sign *************
         let time = Local::now();
@@ -122,7 +122,7 @@ impl Tencent {
             time.timestamp(),
             time_date,
             SERVICE,
-            format!("{:x}", hashed_canonical_request).to_lowercase()
+            format!("{}", hex::encode(hashed_canonical_request)).to_lowercase()
         );
         // ************* Step 3: Calculate signature *************
         let signature_str = self.signature(time_date, string_to_sign);

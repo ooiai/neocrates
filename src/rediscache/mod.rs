@@ -114,8 +114,8 @@ impl RedisPool {
         value: V,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     where
-        K: redis::ToRedisArgs + Send + Sync,
-        V: redis::ToRedisArgs + Send + Sync,
+        K: redis::ToRedisArgs + redis::ToSingleRedisArg + Send + Sync,
+        V: redis::ToRedisArgs + redis::ToSingleRedisArg + Send + Sync,
     {
         let mut conn = self.get_connection().await?;
         let _: () = conn.set(&key, &value).await?;
@@ -147,7 +147,7 @@ impl RedisPool {
         key: K,
     ) -> Result<Option<V>, Box<dyn std::error::Error + Send + Sync>>
     where
-        K: redis::ToRedisArgs + Send + Sync,
+        K: redis::ToRedisArgs + redis::ToSingleRedisArg + Send + Sync,
         V: redis::FromRedisValue,
     {
         let mut conn = self.get_connection().await?;
@@ -157,7 +157,7 @@ impl RedisPool {
 
     pub async fn del<K>(&self, key: K) -> Result<bool, Box<dyn std::error::Error + Send + Sync>>
     where
-        K: redis::ToRedisArgs + Send + Sync,
+        K: redis::ToRedisArgs + redis::ToSingleRedisArg + Send + Sync,
     {
         let mut conn = self.get_connection().await?;
         let result: i32 = conn.del(&key).await?;
@@ -166,7 +166,7 @@ impl RedisPool {
 
     pub async fn exists<K>(&self, key: K) -> Result<bool, Box<dyn std::error::Error + Send + Sync>>
     where
-        K: redis::ToRedisArgs + Send + Sync,
+        K: redis::ToRedisArgs + redis::ToSingleRedisArg + Send + Sync,
     {
         let mut conn = self.get_connection().await?;
         let result: bool = conn.exists(&key).await?;
@@ -179,7 +179,7 @@ impl RedisPool {
         seconds: u64,
     ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>>
     where
-        K: redis::ToRedisArgs + Send + Sync,
+        K: redis::ToRedisArgs + redis::ToSingleRedisArg + Send + Sync,
     {
         let mut conn = self.get_connection().await?;
         let result: bool = conn.expire(&key, seconds as i64).await?;
@@ -188,7 +188,7 @@ impl RedisPool {
 
     pub async fn ttl<K>(&self, key: K) -> Result<i64, Box<dyn std::error::Error + Send + Sync>>
     where
-        K: redis::ToRedisArgs + Send + Sync,
+        K: redis::ToRedisArgs + redis::ToSingleRedisArg + Send + Sync,
     {
         let mut conn = self.get_connection().await?;
         let result: i64 = conn.ttl(&key).await?;

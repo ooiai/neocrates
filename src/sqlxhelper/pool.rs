@@ -1,6 +1,6 @@
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use thiserror::Error;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use url::Url;
 
 // ── Error & Result ────────────────────────────────────────────────────────────
@@ -27,6 +27,42 @@ pub enum SqlxError {
 }
 
 pub type SqlxResult<T> = Result<T, SqlxError>;
+
+// ── Type aliases ──────────────────────────────────────────────────────────────
+
+/// Convenience alias for a PostgreSQL transaction.
+///
+/// `'a` is typically `'static` when the connection comes from a [`SqlxPool`],
+/// and a shorter lifetime when it comes from a single [`sqlx::PgConnection`].
+///
+/// # Service-layer pattern
+///
+/// Service methods that must run inside *or* outside a transaction should
+/// accept `conn: &mut sqlx::PgConnection`. Both `PoolConnection` (via
+/// `pool.acquire()`) and `SqlxTx` (via `pool.begin()`) deref to `PgConnection`,
+/// so the same function works in either context:
+///
+/// ```rust,ignore
+/// async fn insert_user(conn: &mut sqlx::PgConnection, name: &str) -> SqlxResult<i64> {
+///     sqlx_fetch_scalar!(
+///         &mut *conn,
+///         sqlx::query_scalar::<_, i64>(
+///             "INSERT INTO users (name) VALUES ($1) RETURNING id"
+///         ).bind(name)
+///     ).await
+/// }
+///
+/// // Standalone (no transaction)
+/// let mut conn = pool.acquire().await?;
+/// insert_user(&mut conn, "alice").await?;
+///
+/// // Inside a transaction
+/// sqlx_with_tx!(pool, |tx| {
+///     insert_user(&mut *tx, "alice").await?;
+///     Ok(())
+/// }).await?;
+/// ```
+pub type SqlxTx<'a> = sqlx::Transaction<'a, sqlx::Postgres>;
 
 // ── Internal helper ───────────────────────────────────────────────────────────
 
@@ -135,6 +171,46 @@ impl SqlxPool {
         self.pool.begin().await.map_err(SqlxError::from)
     }
 
+    /// Execute `f` inside a transaction that is automatically committed on
+    /// success or rolled back on error.
+    ///
+    /// Prefer the [`sqlx_with_tx!`] macro to avoid writing `Box::pin(async move { … })`.
+    ///
+    /// # Example
+    /// ```rust,ignore
+    /// let user_id: i64 = sqlx_with_tx!(pool, |tx| {
+    ///     let id = sqlx_fetch_scalar!(
+    ///         &mut *tx,
+    ///         sqlx::query_scalar::<_, i64>(
+    ///             "INSERT INTO users (name) VALUES ($1) RETURNING id"
+    ///         ).bind("alice")
+    ///     ).await?;
+    ///     Ok(id)
+    /// }).await?;
+    /// ```
+    pub async fn with_transaction<F, T>(&self, f: F) -> SqlxResult<T>
+    where
+        F: for<'c> FnOnce(
+            &'c mut SqlxTx<'static>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = SqlxResult<T>> + 'c>,
+        >,
+    {
+        let mut tx = self.pool.begin().await?;
+        match f(&mut tx).await {
+            Ok(val) => {
+                tx.commit().await?;
+                Ok(val)
+            }
+            Err(e) => {
+                if let Err(rb_err) = tx.rollback().await {
+                    warn!("SQLx transaction rollback failed: {}", rb_err);
+                }
+                Err(e)
+            }
+        }
+    }
+
     /// Run all pending SQLx migrations from the given migrator.
     ///
     /// # Example
@@ -183,3 +259,35 @@ impl std::ops::Deref for SqlxPool {
         &self.pool
     }
 }
+
+// ── Macro ─────────────────────────────────────────────────────────────────────
+
+/// Convenience wrapper around [`SqlxPool::with_transaction`].
+///
+/// Avoids writing `Box::pin(async move { … })` by hand.
+/// The transaction is committed on success and rolled back on error.
+///
+/// Use `&mut *tx` to reborrow the transaction as `&mut PgConnection` so it
+/// can be passed to multiple query macros inside the block.
+///
+/// # Example
+/// ```rust,ignore
+/// let user_id: i64 = sqlx_with_tx!(pool, |tx| {
+///     sqlx_execute!(
+///         &mut *tx,
+///         sqlx::query("INSERT INTO users (name) VALUES ($1)").bind("alice")
+///     ).await?;
+///     let id = sqlx_fetch_scalar!(
+///         &mut *tx,
+///         sqlx::query_scalar::<_, i64>("SELECT lastval()")
+///     ).await?;
+///     Ok(id)
+/// }).await?;
+/// ```
+#[macro_export]
+macro_rules! sqlx_with_tx {
+    ($pool:expr, |$tx:ident| $body:block) => {
+        $pool.with_transaction(|$tx| Box::pin(async move { $body }))
+    };
+}
+

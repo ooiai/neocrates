@@ -230,10 +230,16 @@ mod tests {
         let _guard = lock_log_state();
 
         set_sql_logging(true);
-        assert!(is_sql_logging_enabled(), "should be enabled after set_sql_logging(true)");
+        assert!(
+            is_sql_logging_enabled(),
+            "should be enabled after set_sql_logging(true)"
+        );
 
         set_sql_logging(false);
-        assert!(!is_sql_logging_enabled(), "should be disabled after set_sql_logging(false)");
+        assert!(
+            !is_sql_logging_enabled(),
+            "should be disabled after set_sql_logging(false)"
+        );
     }
 
     #[test]

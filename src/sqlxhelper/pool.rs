@@ -221,10 +221,7 @@ impl SqlxPool {
     /// let migrator = Migrator::new(Path::new("./migrations")).await?;
     /// pool.run_migrations(&migrator).await?;
     /// ```
-    pub async fn run_migrations(
-        &self,
-        migrator: &sqlx::migrate::Migrator,
-    ) -> SqlxResult<()> {
+    pub async fn run_migrations(&self, migrator: &sqlx::migrate::Migrator) -> SqlxResult<()> {
         migrator.run(&self.pool).await.map_err(SqlxError::from)
     }
 
@@ -290,4 +287,3 @@ macro_rules! sqlx_with_tx {
         $pool.with_transaction(|$tx| Box::pin(async move { $body }))
     };
 }
-

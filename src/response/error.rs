@@ -1,9 +1,9 @@
 use std::{fmt::Display, panic::Location};
 
 use axum::{
-    Json,
     http::StatusCode,
     response::{IntoResponse, Response},
+    Json,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -243,6 +243,11 @@ impl AppError {
             Self::JsonError(msg) => format!("JSON serialization error: {}", msg),
         }
     }
+
+    /// Returns an HTTP-safe client message without internal call-site prefixes.
+    pub fn client_message(&self) -> String {
+        strip_location_prefix(&self.message())
+    }
 }
 
 // Implement response conversion
@@ -251,7 +256,7 @@ impl IntoResponse for AppError {
         let status = self.status_code();
         let response = ApiResponse {
             code: self.business_code(),
-            message: self.to_string(),
+            message: self.client_message(),
             data: None::<()>,
         };
         // Log the response
@@ -307,6 +312,22 @@ pub fn msg_with_location<M: Display>(msg: M) -> String {
     format!("{}:{} {}", loc.file(), loc.line(), msg)
 }
 
+fn strip_location_prefix(message: &str) -> String {
+    let Some((prefix, rest)) = message.split_once(' ') else {
+        return message.to_string();
+    };
+
+    let Some((_, line)) = prefix.rsplit_once(':') else {
+        return message.to_string();
+    };
+
+    if line.parse::<u32>().is_ok() {
+        rest.to_string()
+    } else {
+        message.to_string()
+    }
+}
+
 impl AppError {
     #[track_caller]
     pub fn client_here<M: Display>(msg: M) -> Self {
@@ -356,6 +377,25 @@ impl<T, E> AppResultExt<T, E> for Result<T, E> {
         E: Display,
     {
         self.map_err(|e| AppError::client_here(format!("{} - {}", msg.into(), e)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{strip_location_prefix, AppError};
+
+    #[test]
+    fn strip_location_prefix_removes_callsite_prefix() {
+        let message = "/tmp/service.rs:297 account already exists";
+
+        assert_eq!(strip_location_prefix(message), "account already exists");
+    }
+
+    #[test]
+    fn client_message_keeps_non_location_messages_intact() {
+        let error = AppError::Conflict("tenant already exists".to_string());
+
+        assert_eq!(error.client_message(), "tenant already exists");
     }
 }
 

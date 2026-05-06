@@ -111,7 +111,7 @@ pub enum AppError {
     Internal(String), // Other internal errors
 
     #[error("{1}")]
-    DataError(u32, String), // Custom business code and error message
+    DataError(&'static str, String), // Stable i18n key and English debug message
 
     #[error("{0}")]
     JsonError(String), // JSON serialization error
@@ -120,9 +120,11 @@ pub enum AppError {
 // API response structure
 #[derive(Serialize)]
 pub struct ApiResponse<T> {
-    pub code: u32,       // Business status code
-    pub message: String, // Error message
-    pub data: Option<T>, // Response data
+    pub code: u32,                      // Business status code
+    pub message: String,                // Error message
+    pub data: Option<T>,                // Response data
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_key: Option<String>,      // Stable i18n key for DataError variants
 }
 
 // Error code and HTTP status code mapping
@@ -185,7 +187,7 @@ impl AppError {
             Self::EasterEgg(_) => Self::HTTP_IM_A_TEAPOT,
             Self::Internal(_) => Self::HTTP_INTERNAL_ERROR,
             Self::ClientError(_) => Self::EXPECTATION_FAILED,
-            Self::DataError(_, _) => Self::HTTP_CONFLICT, // All data errors use HTTP 409
+            Self::DataError(_, _) => Self::HTTP_CONFLICT, // All keyed data errors use HTTP 409
             // 4xx HTTP_BAD_REQUEST - Return 400 for all
             _ => Self::HTTP_BAD_REQUEST,
         }
@@ -206,7 +208,7 @@ impl AppError {
             Self::EasterEgg(_) => Self::BIZ_EASTER_EGG,
             Self::ClientError(_) => Self::BIZ_CLIENT_ERROR,
             Self::ClientDataError(_) => Self::BIZ_DATA_ERROR,
-            Self::DataError(code, _) => *code, // Use the custom business code from DataError
+            Self::DataError(_, _) => Self::BIZ_DATA_ERROR, // All keyed errors share generic 400007; frontend reads error_key
             // 5xx Server Errors
             Self::DbError(_) => Self::BIZ_DB_ERROR,
             Self::RedisError(_) => Self::BIZ_REDIS_ERROR,
@@ -239,8 +241,7 @@ impl AppError {
             Self::Internal(e) => format!("Internal server error: {}", e),
             Self::ClientError(msg) => msg.to_string(),
             Self::ClientDataError(msg) => msg.to_string(),
-            Self::DataError(_, msg) => msg.to_string(),
-            Self::JsonError(msg) => format!("JSON serialization error: {}", msg),
+            Self::DataError(_, msg) => msg.to_string(),            Self::JsonError(msg) => format!("JSON serialization error: {}", msg),
         }
     }
 
@@ -254,10 +255,15 @@ impl AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = self.status_code();
+        let error_key = match &self {
+            Self::DataError(key, _) => Some(key.to_string()),
+            _ => None,
+        };
         let response = ApiResponse {
             code: self.business_code(),
             message: self.client_message(),
             data: None::<()>,
+            error_key,
         };
         // Log the response
         tracing::error!(

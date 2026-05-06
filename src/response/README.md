@@ -121,6 +121,8 @@ fn conflict() -> AppError {
 - `ClientError` currently maps to HTTP **417 Expectation Failed**.
 - `DataError(code, msg)` always maps to HTTP **409 Conflict**, even though the business code is custom.
 - The `*_here(...)` constructors use `#[track_caller]` so the message includes source location.
+- Use `DataError(code, msg)` when the frontend must distinguish multiple business conflicts under the same HTTP status.
+- Keep app-specific fine-grained business-code constants in the application repo, not in `neocrates`.
 
 ---
 

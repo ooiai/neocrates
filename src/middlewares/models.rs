@@ -72,10 +72,13 @@ pub struct AuthModel {
 /// ignore_urls - URL prefixes that bypass the middleware
 /// pms_ignore_urls - Permission system URL prefixes that bypass the middleware
 /// prefix - Key prefix/namespace for caching, logging, or identification
+/// auth_basics - List of basic auth credentials (e.g., "username:password")
+/// enable_auth - Flag to enable or disable authentication checks
 pub struct MiddlewareConfig {
     pub token_store: DynTokenStore,
     pub ignore_urls: Vec<String>,
     pub pms_ignore_urls: Vec<String>,
     pub prefix: String,
     pub auth_basics: Vec<String>,
+    pub enable_auth: bool,
 }

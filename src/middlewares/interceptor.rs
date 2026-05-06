@@ -44,6 +44,11 @@ pub async fn interceptor(
         request_ip,
         uri
     );
+    // If enable_auth is false, bypass all authorization checks
+    if !config.enable_auth {
+        tracing::info!("Middleware Authorization is disabled, bypassing all checks");
+        return next.run(request).await;
+    }
     // Bypass middleware for URLs matching configured ignore prefixes
     if let Some(ignore_url) = ignore_urls
         .iter()
@@ -145,9 +150,11 @@ pub async fn interceptor(
         };
         tracing::warn!("Middleware extracted cache_token: {:?}", &auth_model);
         // TODO: Load role permission
-        let uid = auth_model.uid;
-        let tid = auth_model.tid;
-        let ouid = auth_model.ouid;
+        let _rids = auth_model.rids.clone();
+        let _pmsids = auth_model.pmsids.clone();
+        let _uid = auth_model.uid;
+        let _tid = auth_model.tid;
+        let _ouid = auth_model.ouid;
 
         // Rewrite auth model into request extensions
         request.extensions_mut().insert(auth_model);

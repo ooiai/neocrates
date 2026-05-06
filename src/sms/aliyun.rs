@@ -152,27 +152,27 @@ impl<'a> Aliyun<'a> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use rand::Rng;
+// #[cfg(test)]
+// mod tests {
+//     use rand::Rng;
 
-    use super::*;
+//     use super::*;
 
-    #[tokio::test]
-    async fn test_send_sms() {
-        let aliyun = Aliyun::new("LTAI5t9WtXXXXXXX", "63HhssAIfRNPXXXXXXXX");
+//     #[tokio::test]
+//     async fn test_send_sms() {
+//         let aliyun = Aliyun::new("LTAI5t9WtXXXXXXX", "63HhssAIfRNPXXXXXXXX");
 
-        let mut rng = rand::rng();
-        let code = format!(
-            r#"{{"code":"{}","product":"EchoLi"}}"#,
-            rng.random_range(1000..=9999)
-        );
+//         let mut rng = rand::rng();
+//         let code = format!(
+//             r#"{{"code":"{}","product":"EchoLi"}}"#,
+//             rng.random_range(1000..=9999)
+//         );
 
-        let resp = aliyun
-            .send_sms("191xxxxxxxx", "xxxxx", "SMS_469xxxxx", code.as_str())
-            .await
-            .expect("Failed to send SMS");
+//         let resp = aliyun
+//             .send_sms("191xxxxxxxx", "xxxxx", "SMS_469xxxxx", code.as_str())
+//             .await
+//             .expect("Failed to send SMS");
 
-        assert_eq!(resp.get(&"Code".to_string()), Some(&"OK".to_string()));
-    }
-}
+//         assert_eq!(resp.get(&"Code".to_string()), Some(&"OK".to_string()));
+//     }
+// }

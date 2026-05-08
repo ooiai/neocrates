@@ -12,7 +12,11 @@ use crate::{
     crypto::core::Crypto,
     middlewares::{
         ip::get_request_host,
-        models::{AUTHORIZATION, AuthModel, BASIC, BEARER, CACHE_AUTH_TOKEN, MiddlewareConfig},
+        models::{
+            AUTHORIZATION, AuthModel, BASIC, BEARER, CACHE_AUTH_TOKEN, CACHE_PERMS,
+            MiddlewareConfig,
+        },
+        token_store::{TokenStore, store_get},
     },
     response::error::{AppError, AppResult},
 };
@@ -31,6 +35,7 @@ pub async fn interceptor(
     mut request: Request,
     next: Next,
 ) -> Response {
+    // token store includes prefix, so don't add prefix here (let prefix = &config.prefix;)
     let token_store = &config.token_store;
     let ignore_urls = &config.ignore_urls;
     // let prefix = &config.prefix;
@@ -38,10 +43,11 @@ pub async fn interceptor(
     let pms_ignore_urls = &config.pms_ignore_urls;
     let auth_basics = &config.auth_basics;
 
-    let (request_ip, uri) = get_request_host(&mut request);
+    let (request_ip, uri, method) = get_request_host(&mut request);
     tracing::info!(
-        "Middleware interceptor - client_ip: {} uri: {:?}",
+        "Middleware interceptor - client_ip: {} method: {} uri: {:?}",
         request_ip,
+        method,
         uri
     );
     // If enable_auth is false, bypass all authorization checks
@@ -126,6 +132,11 @@ pub async fn interceptor(
     }
     if let Some(token) = token_opt {
         let store_key = format!("{}{}{}", prefix, CACHE_AUTH_TOKEN, token);
+        // tracing::error!(
+        //     "Middleware extracted token: {}, store_key:{}",
+        //     token,
+        //     store_key
+        // );
         let auth_model: AuthModel = match crate::middlewares::token_store::store_get::<AuthModel>(
             token_store.as_ref(),
             &store_key,
@@ -148,13 +159,28 @@ pub async fn interceptor(
                 return AppError::TokenExpired.into_response();
             }
         };
-        tracing::warn!("Middleware extracted cache_token: {:?}", &auth_model);
-        // TODO: Load role permission
-        let _rids = auth_model.rids.clone();
-        let _pmsids = auth_model.pmsids.clone();
-        let _uid = auth_model.uid;
-        let _tid = auth_model.tid;
-        let _ouid = auth_model.ouid;
+        tracing::info!("Middleware extracted cache_token: {:?}", &auth_model);
+        let rids = auth_model.rids.clone();
+        let pmsids = auth_model.pmsids.clone();
+        let uid = auth_model.uid;
+        let tid = auth_model.tid;
+        let ouid = auth_model.ouid;
+
+        if let Err(err) =
+            authorize_uri_permissions(token_store.as_ref(), &uri, &rids, uid, tid, ouid).await
+        {
+            tracing::warn!(
+                "Middleware permission denied: uid={} tid={} ouid={} rids={:?} pmsids={:?} uri={} err={}",
+                uid,
+                tid,
+                ouid,
+                rids,
+                pmsids,
+                uri,
+                err
+            );
+            return err.into_response();
+        }
 
         // Rewrite auth model into request extensions
         request.extensions_mut().insert(auth_model);
@@ -178,6 +204,80 @@ pub async fn interceptor(
     // next response
     let response = next.run(request).await;
     response
+}
+
+async fn authorize_uri_permissions(
+    token_store: &dyn TokenStore,
+    uri: &str,
+    rids: &[i64],
+    uid: i64,
+    tid: i64,
+    ouid: i64,
+) -> AppResult<()> {
+    if rids.is_empty() {
+        tracing::warn!(
+            "Middleware permission denied: uid={} tid={} ouid={} uri={} reason=no role ids",
+            uid,
+            tid,
+            ouid,
+            uri
+        );
+        return Err(AppError::Forbidden);
+    }
+
+    for rid in rids {
+        let store_key = format!("{}{}", CACHE_PERMS, rid);
+        let perms = match store_get::<Vec<String>>(token_store, &store_key).await {
+            Ok(Some(perms)) => perms,
+            Ok(None) => {
+                tracing::warn!(
+                    "Middleware permission denied: uid={} tid={} ouid={} rid={} uri={} key={} reason=permission cache missing",
+                    uid,
+                    tid,
+                    ouid,
+                    rid,
+                    uri,
+                    store_key
+                );
+                return Err(AppError::Forbidden);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "Middleware permission denied: uid={} tid={} ouid={} rid={} uri={} key={} reason=permission cache invalid err={}",
+                    uid,
+                    tid,
+                    ouid,
+                    rid,
+                    uri,
+                    store_key,
+                    err
+                );
+                return Err(AppError::Forbidden);
+            }
+        };
+
+        if perms.iter().any(|perm_uri| perm_uri == uri) {
+            tracing::info!(
+                "Middleware permission granted: uid={} tid={} ouid={} rid={} uri={}",
+                uid,
+                tid,
+                ouid,
+                rid,
+                uri
+            );
+            return Ok(());
+        }
+    }
+
+    tracing::warn!(
+        "Middleware permission denied: uid={} tid={} ouid={} rids={:?} uri={} reason=uri not found in role permissions",
+        uid,
+        tid,
+        ouid,
+        rids,
+        uri
+    );
+    Err(AppError::Forbidden)
 }
 
 /// Read and print the request body
@@ -272,5 +372,97 @@ fn insert_auth_fields(obj: &mut serde_json::Map<String, Value>, request: &mut Re
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::authorize_uri_permissions;
+    use crate::middlewares::{
+        models::CACHE_PERMS,
+        token_store::{default_in_memory_store, store_set},
+    };
+    use crate::response::error::AppError;
+
+    async fn seed_role_permissions(
+        rid: i64,
+        perms: &[&str],
+    ) -> crate::middlewares::token_store::DynTokenStore {
+        let store = default_in_memory_store();
+        let payload = perms
+            .iter()
+            .map(|perm| (*perm).to_string())
+            .collect::<Vec<_>>();
+        let store_key = format!("{}{}", CACHE_PERMS, rid);
+        store_set(store.as_ref(), &store_key, &payload, None)
+            .await
+            .expect("failed to seed permissions");
+        store
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_allows_exact_uri_match() {
+        let store = seed_role_permissions(1, &["/user/list", "/user/add"]).await;
+
+        let result = authorize_uri_permissions(store.as_ref(), "/user/list", &[1], 7, 8, 9).await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_allows_if_any_role_matches() {
+        let store = default_in_memory_store();
+        store_set(
+            store.as_ref(),
+            &format!("{}{}", CACHE_PERMS, 1),
+            &vec!["/user/list".to_string()],
+            None,
+        )
+        .await
+        .expect("failed to seed role 1 permissions");
+        store_set(
+            store.as_ref(),
+            &format!("{}{}", CACHE_PERMS, 2),
+            &vec!["/user/add".to_string()],
+            None,
+        )
+        .await
+        .expect("failed to seed role 2 permissions");
+
+        let result = authorize_uri_permissions(store.as_ref(), "/user/add", &[1, 2], 7, 8, 9).await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_forbids_when_uri_not_present() {
+        let store = seed_role_permissions(1, &["/user/list"]).await;
+
+        let result = authorize_uri_permissions(store.as_ref(), "/user/delete", &[1], 7, 8, 9).await;
+
+        assert!(matches!(result, Err(AppError::Forbidden)));
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_forbids_when_cache_missing() {
+        let store = default_in_memory_store();
+
+        let result = authorize_uri_permissions(store.as_ref(), "/user/list", &[1], 7, 8, 9).await;
+
+        assert!(matches!(result, Err(AppError::Forbidden)));
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_forbids_when_cache_is_invalid_json() {
+        let store = default_in_memory_store();
+        store
+            .as_ref()
+            .set_raw(&format!("{}{}", CACHE_PERMS, 1), "not-json", None)
+            .await
+            .expect("failed to seed invalid permissions payload");
+
+        let result = authorize_uri_permissions(store.as_ref(), "/user/list", &[1], 7, 8, 9).await;
+
+        assert!(matches!(result, Err(AppError::Forbidden)));
     }
 }

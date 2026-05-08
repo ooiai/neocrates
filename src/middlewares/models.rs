@@ -18,8 +18,10 @@ pub const CACHE_AUTH_UID_FP: &str = ":auth:uid:fp:";
 
 // set role permission cache key
 pub const CACHE_PERMS_RID: &str = ":perms:roleid:";
+pub const CACHE_PERMS: &str = ":perms:rid:";
 // set role menus cache key
 pub const CACHE_MENUS_RID: &str = ":menus:roleid:";
+// pub const CACHE_MENUS: &str = ":menus:rid:";
 
 // Token expiration (seconds)
 // pub const EXPIRES_AT: u64 = 60 * 30;

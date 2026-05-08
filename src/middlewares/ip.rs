@@ -1,7 +1,7 @@
 use axum::extract::Request;
 
-/// Get the client IP and request URI
-pub fn get_request_host(request: &Request) -> (String, String) {
+/// Get the client IP, request URI, and HTTP method
+pub fn get_request_host(request: &Request) -> (String, String, String) {
     let real_ip = request.headers().get("x-real-ip");
     let mut request_ip = if real_ip.is_some() {
         real_ip
@@ -20,5 +20,6 @@ pub fn get_request_host(request: &Request) -> (String, String) {
             .expect("Failed to convert forwarded IP to string");
     }
     let uri = request.uri().path();
-    (request_ip.to_string(), uri.to_string())
+    let method = request.method().to_string();
+    (request_ip.to_string(), uri.to_string(), method)
 }

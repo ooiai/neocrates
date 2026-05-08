@@ -1,9 +1,9 @@
 use std::{fmt::Display, panic::Location};
 
 use axum::{
+    Json,
     http::StatusCode,
     response::{IntoResponse, Response},
-    Json,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -120,11 +120,11 @@ pub enum AppError {
 // API response structure
 #[derive(Serialize)]
 pub struct ApiResponse<T> {
-    pub code: u32,                      // Business status code
-    pub message: String,                // Error message
-    pub data: Option<T>,                // Response data
+    pub code: u32,       // Business status code
+    pub message: String, // Error message
+    pub data: Option<T>, // Response data
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub error_key: Option<String>,      // Stable i18n key for DataError variants
+    pub error_key: Option<String>, // Stable i18n key for DataError variants
 }
 
 // Error code and HTTP status code mapping
@@ -241,7 +241,8 @@ impl AppError {
             Self::Internal(e) => format!("Internal server error: {}", e),
             Self::ClientError(msg) => msg.to_string(),
             Self::ClientDataError(msg) => msg.to_string(),
-            Self::DataError(_, msg) => msg.to_string(),            Self::JsonError(msg) => format!("JSON serialization error: {}", msg),
+            Self::DataError(_, msg) => msg.to_string(),
+            Self::JsonError(msg) => format!("JSON serialization error: {}", msg),
         }
     }
 
@@ -388,7 +389,7 @@ impl<T, E> AppResultExt<T, E> for Result<T, E> {
 
 #[cfg(test)]
 mod tests {
-    use super::{strip_location_prefix, AppError};
+    use super::{AppError, strip_location_prefix};
 
     #[test]
     fn strip_location_prefix_removes_callsite_prefix() {

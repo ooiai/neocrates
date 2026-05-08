@@ -123,8 +123,11 @@ For non-bypassed routes it:
 
 1. Reads the token from `Authorization: Bearer ...` or `?accessToken=...`
 2. Loads `AuthModel` from the configured `TokenStore`
-3. Inserts `AuthModel` into request extensions
-4. If the body is JSON, injects audit fields:
+3. Loads role URI permissions from `CACHE_PERMS:{rid}` through the configured `TokenStore`
+4. Uses **exact URI matching** and allows the request when **any** role contains the current URI
+5. Returns `403 Forbidden` when a role permission cache is missing, malformed, or no role contains the URI
+6. Inserts `AuthModel` into request extensions
+7. If the body is JSON, injects audit fields:
    - POST: `creator`, `creator_by`, `updater`, `updater_by`
    - PUT: `updater`, `updater_by`
 
@@ -139,6 +142,8 @@ This makes it convenient to build auditing-aware CRUD APIs without repeating the
 - `MiddlewareConfig.prefix` exists, but the current interceptor implementation hardcodes an empty prefix internally.
 - Token lookup prefers the Bearer header over the query parameter fallback.
 - BASIC auth entries in `auth_basics` must already be encoded in the format expected by `Crypto::decode_basic_auth_key`.
+- Role permissions are expected under `CACHE_PERMS:{rid}` as a JSON array of URI strings such as `["/user/list", "/user/add"]`.
+- Role permission checks use **exact** URI matching; missing or malformed permission cache is treated as `Forbidden`.
 
 ---
 

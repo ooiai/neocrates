@@ -225,13 +225,17 @@ async fn authorize_uri_permissions(
         return Err(AppError::Forbidden);
     }
 
+    let mut has_usable_role_cache = false;
     for rid in rids {
         let store_key = format!("{}{}", CACHE_PERMS, rid);
         let perms = match store_get::<Vec<String>>(token_store, &store_key).await {
-            Ok(Some(perms)) => perms,
+            Ok(Some(perms)) => {
+                has_usable_role_cache = true;
+                perms
+            }
             Ok(None) => {
                 tracing::warn!(
-                    "Middleware permission denied: uid={} tid={} ouid={} rid={} uri={} key={} reason=permission cache missing",
+                    "Middleware permission skipped role: uid={} tid={} ouid={} rid={} uri={} key={} reason=permission cache missing",
                     uid,
                     tid,
                     ouid,
@@ -239,11 +243,11 @@ async fn authorize_uri_permissions(
                     uri,
                     store_key
                 );
-                return Err(AppError::Forbidden);
+                continue;
             }
             Err(err) => {
                 tracing::warn!(
-                    "Middleware permission denied: uid={} tid={} ouid={} rid={} uri={} key={} reason=permission cache invalid err={}",
+                    "Middleware permission skipped role: uid={} tid={} ouid={} rid={} uri={} key={} reason=permission cache invalid err={}",
                     uid,
                     tid,
                     ouid,
@@ -252,11 +256,11 @@ async fn authorize_uri_permissions(
                     store_key,
                     err
                 );
-                return Err(AppError::Forbidden);
+                continue;
             }
         };
 
-        if perms.iter().any(|perm_uri| perm_uri == uri) {
+        if perms.iter().any(|perm_uri| perm_uri.contains(uri)) {
             tracing::info!(
                 "Middleware permission granted: uid={} tid={} ouid={} rid={} uri={}",
                 uid,
@@ -270,12 +274,17 @@ async fn authorize_uri_permissions(
     }
 
     tracing::warn!(
-        "Middleware permission denied: uid={} tid={} ouid={} rids={:?} uri={} reason=uri not found in role permissions",
+        "Middleware permission denied: uid={} tid={} ouid={} rids={:?} uri={} reason={}",
         uid,
         tid,
         ouid,
         rids,
-        uri
+        uri,
+        if has_usable_role_cache {
+            "uri not found in usable role permissions"
+        } else {
+            "no usable role permission cache"
+        }
     );
     Err(AppError::Forbidden)
 }
@@ -460,6 +469,63 @@ mod tests {
             .set_raw(&format!("{}{}", CACHE_PERMS, 1), "not-json", None)
             .await
             .expect("failed to seed invalid permissions payload");
+
+        let result = authorize_uri_permissions(store.as_ref(), "/user/list", &[1], 7, 8, 9).await;
+
+        assert!(matches!(result, Err(AppError::Forbidden)));
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_allows_when_one_role_cache_is_missing_but_another_matches() {
+        let store = default_in_memory_store();
+        store_set(
+            store.as_ref(),
+            &format!("{}{}", CACHE_PERMS, 2),
+            &vec!["/user/add".to_string()],
+            None,
+        )
+        .await
+        .expect("failed to seed role 2 permissions");
+
+        let result = authorize_uri_permissions(store.as_ref(), "/user/add", &[1, 2], 7, 8, 9).await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_allows_when_one_role_cache_is_invalid_but_another_matches() {
+        let store = default_in_memory_store();
+        store
+            .as_ref()
+            .set_raw(&format!("{}{}", CACHE_PERMS, 1), "not-json", None)
+            .await
+            .expect("failed to seed invalid permissions payload");
+        store_set(
+            store.as_ref(),
+            &format!("{}{}", CACHE_PERMS, 2),
+            &vec!["/user/add".to_string()],
+            None,
+        )
+        .await
+        .expect("failed to seed role 2 permissions");
+
+        let result = authorize_uri_permissions(store.as_ref(), "/user/add", &[1, 2], 7, 8, 9).await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_allows_when_permission_contains_request_uri() {
+        let store = seed_role_permissions(1, &["/user/list"]).await;
+
+        let result = authorize_uri_permissions(store.as_ref(), "/user", &[1], 7, 8, 9).await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_forbids_when_request_uri_only_contains_permission() {
+        let store = seed_role_permissions(1, &["/user"]).await;
 
         let result = authorize_uri_permissions(store.as_ref(), "/user/list", &[1], 7, 8, 9).await;
 

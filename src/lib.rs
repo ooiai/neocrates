@@ -238,6 +238,10 @@ pub mod crypto;
 #[cfg(any(feature = "sms", feature = "full"))]
 pub mod sms;
 
+// Email (SMTP based helpers)
+#[cfg(any(feature = "email", feature = "full"))]
+pub mod email;
+
 // Captcha (requires web and redis features for full functionality)
 #[cfg(any(feature = "captcha", feature = "full"))]
 pub mod captcha;

@@ -84,8 +84,19 @@ pub fn init(config: LogConfig) {
     if let Some(on) = config.sql_log {
         crate::dieselhelper::logging::set_sql_logging(on);
     }
-    let env_filter =
+    #[cfg(any(feature = "sqlx", feature = "full"))]
+    if let Some(on) = config.sql_log {
+        crate::sqlxhelper::logging::set_sql_logging(on);
+    }
+    let mut env_filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&config.level));
+    // When sql_log is enabled, ensure SQLx's native query logger (target "sqlx::query")
+    // is always visible at DEBUG regardless of the global default level.
+    if config.sql_log == Some(true) {
+        if let Ok(directive) = "sqlx::query=debug".parse() {
+            env_filter = env_filter.add_directive(directive);
+        }
+    }
 
     let builder = FmtSubscriber::builder()
         .with_timer(LocalTime)

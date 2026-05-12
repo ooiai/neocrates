@@ -9,7 +9,6 @@ use std::{collections::HashMap, sync::Arc};
 use url::form_urlencoded;
 
 use crate::{
-    crypto::core::Crypto,
     middlewares::{
         ip::get_request_host,
         models::{
@@ -76,27 +75,16 @@ pub async fn interceptor(
             .map(|auth_str| auth_str[(BASIC.len() + 1)..].trim());
 
         tracing::info!(
-            "Middleware Authorization PMS Ignore Urls: {:?} auth_basics:{:?} auth_str:{:?}",
+            "Middleware Authorization PMS Ignore Urls: {:?} configured_basics:{} basic_present:{}",
             ignore_url,
-            auth_basics,
-            auth_str
+            auth_basics.len(),
+            auth_str.is_some()
         );
         if let Some(auth_str) = auth_str {
-            // Check if auth_str is in auth_basics
-            if let Some(matched_basic) = auth_basics.iter().find(|basic| basic.as_str() == auth_str)
-            {
-                let basic = Crypto::decode_basic_auth_key(matched_basic).map_err(|e| {
-                    tracing::warn!(
-                        "Middleware Authorization BASIC failed: auth_str:{:?} error{:?}",
-                        auth_str,
-                        e
-                    );
-                    AppError::Unauthorized.into_response()
-                });
+            if auth_basics.iter().any(|basic| basic.as_str() == auth_str) {
                 tracing::info!(
-                    "Middleware Authorization BASIC Success auth_str:{} basic:{:?}",
-                    auth_str,
-                    basic
+                    "Middleware Authorization BASIC accepted for PMS ignore url: {:?}",
+                    ignore_url
                 );
             } else {
                 tracing::warn!(

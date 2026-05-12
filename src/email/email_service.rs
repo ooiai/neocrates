@@ -110,10 +110,9 @@ impl EmailService {
                 .map_err(|err| AppError::ClientError(format!("invalid smtp host: {err}")))?;
         mailer_builder = mailer_builder.port(config.smtp_port);
 
-        if let (Some(username), Some(password)) = (
-            config.smtp_username.as_ref(),
-            config.smtp_password.as_ref(),
-        ) {
+        if let (Some(username), Some(password)) =
+            (config.smtp_username.as_ref(), config.smtp_password.as_ref())
+        {
             mailer_builder =
                 mailer_builder.credentials(Credentials::new(username.clone(), password.clone()));
         }

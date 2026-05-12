@@ -7,7 +7,6 @@ use anyhow::Error;
 use base64::{Engine as _, engine::general_purpose};
 use hex::encode;
 use rand::RngExt;
-use tracing::warn;
 
 pub struct Crypto;
 
@@ -69,10 +68,6 @@ impl Crypto {
     }
 
     pub fn decode_basic_auth_key(encoded_key: &str) -> Result<String, Error> {
-        warn!(
-            "...「decode_basic_auth_key」encoded_key: {} ...",
-            encoded_key
-        );
         let first_decode = general_purpose::STANDARD.decode(encoded_key)?;
         let second_decode = general_purpose::STANDARD.decode(&first_decode)?;
         String::from_utf8(second_decode).map_err(Error::from)

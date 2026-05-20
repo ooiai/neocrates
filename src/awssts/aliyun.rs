@@ -271,6 +271,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[ignore = "requires real STS credentials"]
     async fn test_assume_role() {
         let client = StsClient::new(
             "LTAI5tQUqaxxxxx",

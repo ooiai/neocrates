@@ -1,6 +1,6 @@
 [package]
 name = "neocrates"
-version = "0.1.53"
+version = "0.1.54"
 authors = ["hamerkillers@gmail.com"]
 edition = "2024"
 description = "A comprehensive Rust library for various utilities and helpers"
@@ -26,6 +26,8 @@ web = [
 aws = [
   "awss3",
   "awssts",
+  "web",
+  "redis",
   "dep:aws-config",
   "dep:aws-types",
   "dep:reqwest",
@@ -169,3 +171,15 @@ lettre = { version = "0.11", features = ["smtp-transport", "builder", "tokio1", 
 
 [dev-dependencies]
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[[example]]
+name = "axum_extractor_example"
+required-features = ["web"]
+
+[[example]]
+name = "captcha_example"
+required-features = ["captcha", "redis", "web"]
+
+[[example]]
+name = "sms_example"
+required-features = ["sms", "redis"]

@@ -100,7 +100,9 @@ fn find_config_path(file_name: &str) -> Option<PathBuf> {
 /// }
 ///
 /// // Set ENV variable (optional)
-/// std::env::set_var("ENV", "production");
+/// unsafe {
+///     std::env::set_var("ENV", "production");
+/// }
 ///
 /// if let Some(config) = neocrates::helper::core::loader::load_config::<AppConfig>() {
 ///     println!("Server port: {}", config.server_port);

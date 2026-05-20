@@ -295,6 +295,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[ignore = "requires real STS credentials"]
     async fn test_generate_sts() {
         let client = StsClient::new("your_secret_id", "your_secret_key", "ap-guangzhou");
 

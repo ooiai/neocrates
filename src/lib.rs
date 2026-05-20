@@ -212,7 +212,7 @@ pub mod middlewares;
 pub mod response;
 
 // AWS
-#[cfg(any(feature = "aws", feature = "awssts", feature = "full"))]
+#[cfg(any(feature = "aws", feature = "full"))]
 pub mod aws;
 #[cfg(any(feature = "aws", feature = "awss3", feature = "full"))]
 pub mod awss3;

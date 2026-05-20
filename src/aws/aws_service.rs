@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 
 use crate::{
     aws::sts_service::AwsConfig,
-    awss3::aws::AwsClient,
+    awss3::aws::{AwsClient, normalize_s3_endpoint},
     response::error::{AppError, AppResult},
 };
 
@@ -55,6 +55,10 @@ impl OssConfig {
             },
             _ => panic!("Unsupported COS type: {}", cfg.cos_type),
         }
+    }
+
+    fn sdk_endpoint(&self) -> String {
+        normalize_s3_endpoint(&self.endpoint, &self.region)
     }
 }
 
@@ -264,15 +268,69 @@ impl AwsService {
     }
 
     async fn build_client(cfg: &OssConfig) -> AppResult<AwsClient> {
+        let endpoint = cfg.sdk_endpoint();
         AwsClient::new_with_options(
             &cfg.bucket,
             &cfg.region,
-            &cfg.endpoint,
+            &endpoint,
             &cfg.access_key,
             &cfg.secret_key,
             cfg.force_path_style,
         )
         .await
         .map_err(|e| AppError::ClientError(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_aws_config(cos_type: &str) -> AwsConfig {
+        AwsConfig {
+            cos_type: cos_type.to_string(),
+            aliyun_accesskey_id: "aliyun-ak".to_string(),
+            aliyun_accesskey_secret: "aliyun-sk".to_string(),
+            aliyun_role_arn: "aliyun-role".to_string(),
+            aliyun_expiration: 3600,
+            aliyun_role_session_name: "aliyun-session".to_string(),
+            aliyun_endpoint: "https://oss-cn-hangzhou.aliyuncs.com".to_string(),
+            aliyun_region_id: "cn-hangzhou".to_string(),
+            aliyun_bucket: "aliyun-bucket".to_string(),
+            rustfs_accesskey_id: "rustfs-ak".to_string(),
+            rustfs_accesskey_secret: "rustfs-sk".to_string(),
+            rustfs_endpoint: "https://rustfs.internal.example.com".to_string(),
+            rustfs_region_id: "cn-local".to_string(),
+            rustfs_bucket: "rustfs-bucket".to_string(),
+            rustfs_expiration: 3600,
+            minio_accesskey_id: "minio-ak".to_string(),
+            minio_accesskey_secret: "minio-sk".to_string(),
+            minio_endpoint: "https://minio.internal.example.com".to_string(),
+            minio_region_id: "us-east-1".to_string(),
+            minio_bucket: "minio-bucket".to_string(),
+            minio_expiration: 3600,
+        }
+    }
+
+    #[test]
+    fn aliyun_oss_config_normalizes_sdk_endpoint() {
+        let config = sample_aws_config("aliyun");
+        let oss_config = OssConfig::from_env_config(&config);
+
+        assert_eq!(
+            oss_config.sdk_endpoint(),
+            "https://s3.oss-cn-hangzhou.aliyuncs.com"
+        );
+    }
+
+    #[test]
+    fn non_aliyun_oss_config_preserves_endpoint() {
+        let config = sample_aws_config("minio");
+        let oss_config = OssConfig::from_env_config(&config);
+
+        assert_eq!(
+            oss_config.sdk_endpoint(),
+            "https://minio.internal.example.com"
+        );
     }
 }

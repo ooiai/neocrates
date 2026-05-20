@@ -8,6 +8,33 @@ use aws_sdk_s3::{
     primitives::ByteStream,
 };
 
+pub fn normalize_s3_endpoint(endpoint: &str, region: &str) -> String {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let (scheme, remainder) = if let Some(rest) = trimmed.strip_prefix("https://") {
+        ("https://", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        ("http://", rest)
+    } else {
+        ("https://", trimmed)
+    };
+
+    let raw_host = format!("oss-{region}.aliyuncs.com");
+    let s3_host = format!("s3.{raw_host}");
+    let normalized = if remainder.contains(&s3_host) {
+        remainder.to_owned()
+    } else if remainder.contains(&raw_host) {
+        remainder.replacen(&raw_host, &s3_host, 1)
+    } else {
+        remainder.to_owned()
+    };
+
+    format!("{scheme}{normalized}")
+}
+
 pub struct AwsClient {
     client: Client,
     bucket: String,
@@ -22,6 +49,7 @@ impl AwsClient {
         secret_key: &str,
         force_path_style: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let endpoint = normalize_s3_endpoint(endpoint, region);
         let region_provider = RegionProviderChain::first_try(Region::new(region.to_owned()));
         let config_loader = aws_config::from_env()
             .region(region_provider)
@@ -178,7 +206,58 @@ impl AwsClient {
 mod tests {
     use super::*;
 
+    #[test]
+    fn normalizes_raw_aliyun_oss_endpoint_for_sdk() {
+        let endpoint = normalize_s3_endpoint("https://oss-cn-hangzhou.aliyuncs.com", "cn-hangzhou");
+        assert_eq!(endpoint, "https://s3.oss-cn-hangzhou.aliyuncs.com");
+    }
+
+    #[test]
+    fn normalizes_raw_aliyun_oss_endpoint_without_scheme_for_sdk() {
+        let endpoint = normalize_s3_endpoint("oss-cn-chengdu.aliyuncs.com", "cn-chengdu");
+        assert_eq!(endpoint, "https://s3.oss-cn-chengdu.aliyuncs.com");
+    }
+
+    #[test]
+    fn does_not_double_prefix_existing_aliyun_s3_endpoint() {
+        let endpoint =
+            normalize_s3_endpoint("https://s3.oss-cn-hangzhou.aliyuncs.com", "cn-hangzhou");
+        assert_eq!(endpoint, "https://s3.oss-cn-hangzhou.aliyuncs.com");
+    }
+
+    #[test]
+    fn preserves_non_aliyun_endpoints() {
+        let endpoint = normalize_s3_endpoint("https://minio.internal.example.com", "cn-hangzhou");
+        assert_eq!(endpoint, "https://minio.internal.example.com");
+    }
+
     #[tokio::test]
+    async fn presigned_url_generation_works_for_aliyun_sdk_endpoint() {
+        let client = AwsClient::new_with_options(
+            "smartread",
+            "cn-chengdu",
+            "https://oss-cn-chengdu.aliyuncs.com",
+            "test-ak",
+            "test-sk",
+            false,
+        )
+        .await
+        .expect("client should build");
+
+        let url = client
+            .get_presigned_url(
+                "documents/review/test.docx",
+                std::time::Duration::from_secs(60),
+            )
+            .await
+            .expect("presigned url should be generated without network access");
+
+        assert!(url.starts_with("https://"));
+        assert!(url.contains("documents/review/test.docx"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires real OSS credentials"]
     async fn test_get_object_from_oss() {
         let bucket = "xxxxxx";
         let key = "datasets/5f05a11ed5d5d6cbe2110b1c3aa8ba41.png";

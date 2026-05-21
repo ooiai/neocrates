@@ -93,6 +93,7 @@ impl<'a> Aliyun<'a> {
             .as_bytes(),
         );
 
+        let signature = urlencoding::encode(&signature);
         let url = format!(
             "https://dysmsapi.aliyuncs.com/?{}&Signature={}",
             canonicalize_query_string, signature

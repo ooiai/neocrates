@@ -4,7 +4,7 @@ The `aws` module is the higher-level storage and STS service layer in Neocrates.
 
 - object upload/download
 - presigned GET/PUT URLs
-- config normalization for Aliyun, RustFS, and MinIO
+- config normalization for Aliyun, RustFS, MinIO, and UCloud US3
 - STS-style output through `CosService`
 
 See also: [root README](../../README.md), [awss3 guide](../awss3/README.md), [awssts guide](../awssts/README.md)
@@ -30,9 +30,12 @@ Practical notes:
 ## Main building blocks
 
 - `AwsConfig` — config carrier for Aliyun, RustFS, and MinIO fields
+- `AwsProviderConfig` — backward-compatible provider dispatch (`Legacy` or `Ucloud`)
+- `UcloudConfig` — separate US3 S3 Token and UCloud IAM `AssumeRole` settings
 - `OssConfig` — normalized single-provider object-storage config
 - `AwsService`
   - `init_from_env_config(...)`
+  - `init_from_provider_config(...)`
   - `download_object(...)`
   - `put_object(...)`
   - `get_signed_url(...)`
@@ -41,6 +44,7 @@ Practical notes:
   - `put_object_via_signed_url(...)`
 - `CosService`
   - `get_cos_sts(...)`
+  - `get_provider_sts(...)`
   - `get_aliyun_sts(...)`
   - `get_rustfs_sts(...)`
   - `get_minio_sts(...)`
@@ -84,6 +88,44 @@ fn init_storage() {
 }
 ```
 
+### UCloud US3
+
+UCloud is exposed through the new provider enum so existing `AwsConfig` struct literals remain source-compatible:
+
+```rust
+use neocrates::{
+    aws::{
+        aws_service::AwsService,
+        sts_service::{AwsProviderConfig, UcloudConfig, UcloudS3Config},
+    },
+    awssts::ucloud::UcloudStsConfig,
+};
+
+let config = AwsProviderConfig::Ucloud(UcloudConfig {
+    s3: UcloudS3Config {
+        access_key_id: "us3-token-public-key".into(),
+        access_key_secret: "us3-token-private-key".into(),
+        endpoint: "https://s3-cn-sh2.ufileos.com".into(),
+        region: "cn-sh2".into(),
+        bucket: "uploads".into(),
+        expiration: 3600,
+    },
+    sts: UcloudStsConfig {
+        endpoint: "https://api.ucloud.cn".into(),
+        public_key: "iam-public-key".into(),
+        private_key: "iam-private-key".into(),
+        role_urn: "ucs:iam::123456789:role/uploads".into(),
+        role_session_name: "neocrates".into(),
+        duration_seconds: 3600,
+        policy: None,
+    },
+});
+
+AwsService::init_from_provider_config(&config);
+```
+
+The S3 Token and IAM API key pair serve different protocols and must not be interchanged. US3 uses path-style requests against the regional `s3-*.ufileos.com` endpoint.
+
 ---
 
 ## Step-by-step tutorial
@@ -97,6 +139,8 @@ Supported `cos_type` branches:
 - `aliyun`
 - `rustfs`
 - `minio`
+
+`AwsProviderConfig::Ucloud` adds UCloud without adding required fields to this legacy public struct.
 
 ## 2. Initialize the singleton-style storage config
 
@@ -135,6 +179,8 @@ async fn fetch_cos_sts(config: Arc<AwsConfig>) -> neocrates::anyhow::Result<()> 
 
 For `rustfs` and `minio`, `CosService` returns static config-driven credentials without a security token.
 
+For UCloud, call `CosService::get_provider_sts(...)`. It calls UCloud `AssumeRole`, validates the returned credential expiration, and caches the result only until the returned expiration minus a 60-second safety margin.
+
 ---
 
 ## Key points and gotchas
@@ -143,6 +189,8 @@ For `rustfs` and `minio`, `CosService` returns static config-driven credentials 
 - `OssConfig::from_env_config(...)` panics on unsupported `cos_type`.
 - `AwsService` redacts presigned URL query strings in its error messages.
 - `CosService::get_aliyun_sts(...)` caches credentials in Redis; RustFS and MinIO branches do not perform a real STS call.
+- UCloud `AssumeRole` requires an HTTPS API origin, a role URN, a constrained session name, and at least 900 seconds duration.
+- Do not log or expose the configured US3 Token, UCloud IAM PrivateKey, or returned temporary credentials.
 - If you only need a low-level client, prefer `awss3::aws::AwsClient`.
 
 ---

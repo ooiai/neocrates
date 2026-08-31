@@ -1,5 +1,6 @@
 pub mod aliyun;
 pub mod tencent;
+pub mod ucloud;
 
 // pub use StsClient as TencentStsClient;
 // pub use StsCredential as TencentStsCredential;

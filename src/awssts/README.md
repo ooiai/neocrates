@@ -1,6 +1,6 @@
 # AWS STS Providers Module
 
-The `awssts` module contains the low-level temporary-credential clients for Aliyun and Tencent Cloud. It is the provider-facing STS layer beneath the higher-level `aws::sts_service::CosService`.
+The `awssts` module contains the low-level temporary-credential clients for Aliyun, Tencent Cloud, and UCloud. It is the provider-facing STS layer beneath the higher-level `aws::sts_service::CosService`.
 
 See also: [root README](../../README.md), [high-level aws guide](../aws/README.md)
 
@@ -31,6 +31,12 @@ You also get this module through the broader `aws` feature.
 - `tencent::StsClient::new(secret_id, secret_key, region)`
 - `tencent::StsClient::get_temp_credentials(name, policy, duration_seconds)`
 - response types such as `StsCredential`, `StsResponse`, and `Credentials`
+
+### UCloud client
+
+- `ucloud::StsClient::new(UcloudStsConfig)`
+- `ucloud::StsClient::assume_role()`
+- `ucloud::build_signed_url(...)` and `ucloud::sign_parameters(...)` for deterministic signing tests
 
 ---
 
@@ -64,6 +70,28 @@ async fn tencent_demo() -> neocrates::anyhow::Result<()> {
     let client = StsClient::new("secret-id", "secret-key", "ap-guangzhou");
     let creds = client.get_temp_credentials("demo-session", None, Some(3600)).await?;
     println!("{}", creds.tmp_secret_id);
+    Ok(())
+}
+```
+
+### UCloud
+
+```rust
+use neocrates::awssts::ucloud::{StsClient, UcloudStsConfig};
+
+async fn ucloud_demo() -> neocrates::anyhow::Result<()> {
+    let client = StsClient::new(UcloudStsConfig {
+        endpoint: "https://api.ucloud.cn".into(),
+        public_key: "iam-public-key".into(),
+        private_key: "iam-private-key".into(),
+        role_urn: "ucs:iam::123456789:role/uploads".into(),
+        role_session_name: "neocrates".into(),
+        duration_seconds: 3600,
+        policy: None,
+    })?;
+
+    let response = client.assume_role().await?;
+    println!("expires at {}", response.credentials.expiration);
     Ok(())
 }
 ```
@@ -118,15 +146,28 @@ let creds = client
 println!("{}", creds.expiration);
 ```
 
-## 3. Use the higher-level wrapper when you want caching and provider dispatch
+## 3. Use UCloud `AssumeRole`
 
-If you want a provider-dispatching helper and Redis caching for Aliyun credentials, move up to `aws::sts_service::CosService`.
+The UCloud implementation:
+
+1. validates the HTTPS API origin, role URN, session name, and duration
+2. sorts parameters by name, concatenates each name and value plus the PrivateKey, and hashes the result with SHA1
+3. sends `AssumeRole` to the configured UCloud API origin with a 30-second request timeout
+4. validates `RetCode`, required credential fields, and the RFC 3339 expiration
+
+The PrivateKey is used only as signing input and is never added to the request URL.
+
+## 4. Use the higher-level wrapper when you want caching and provider dispatch
+
+If you want provider dispatch and Redis caching for Aliyun or UCloud credentials, move up to `aws::sts_service::CosService`.
 
 ---
 
 ## Key points and gotchas
 
-- Aliyun and Tencent use completely different request-signing schemes and response shapes.
+- Aliyun, Tencent, and UCloud use different request-signing schemes and response shapes.
+- UCloud's IAM API PublicKey/PrivateKey is separate from the US3 Token used by an S3 client.
+- Never log the signed URL, PrivateKey, or returned temporary credentials.
 - The current Aliyun client builds a reqwest client with `danger_accept_invalid_certs(true)`, which is a security-sensitive implementation detail you should review before production use.
 - The module is low-level: it gives you credentials and provider responses, not a full policy-management or upload-flow abstraction.
 

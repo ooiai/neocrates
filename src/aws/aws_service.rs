@@ -2,7 +2,7 @@ use once_cell::sync::OnceCell;
 use std::{sync::Arc, time::Duration};
 
 use crate::{
-    aws::sts_service::AwsConfig,
+    aws::sts_service::{AwsConfig, AwsProviderConfig},
     awss3::aws::{AwsClient, normalize_s3_endpoint},
     response::error::{AppError, AppResult},
 };
@@ -57,6 +57,20 @@ impl OssConfig {
         }
     }
 
+    pub fn from_provider_config(config: &AwsProviderConfig) -> OssConfig {
+        match config {
+            AwsProviderConfig::Legacy(config) => Self::from_env_config(config),
+            AwsProviderConfig::Ucloud(config) => OssConfig {
+                bucket: config.s3.bucket.clone(),
+                region: config.s3.region.clone(),
+                endpoint: config.s3.endpoint.clone(),
+                access_key: config.s3.access_key_id.clone(),
+                secret_key: config.s3.access_key_secret.clone(),
+                force_path_style: true,
+            },
+        }
+    }
+
     fn sdk_endpoint(&self) -> String {
         normalize_s3_endpoint(&self.endpoint, &self.region)
     }
@@ -66,7 +80,11 @@ pub struct AwsService;
 
 impl AwsService {
     pub fn init_from_env_config(config: &Arc<AwsConfig>) {
-        let _ = OSS_CONFIG.set(OssConfig::from_env_config(config.as_ref()));
+        Self::init_from_provider_config(&AwsProviderConfig::Legacy(config.as_ref().clone()));
+    }
+
+    pub fn init_from_provider_config(config: &AwsProviderConfig) {
+        let _ = OSS_CONFIG.set(OssConfig::from_provider_config(config));
     }
 
     /// The download object from aws service
@@ -207,9 +225,10 @@ impl AwsService {
             .send()
             .await
             .map_err(|err| {
-                AppError::ClientError(format!(
-                    "download_object_via_signed_url request failed: url={} err={}",
-                    safe_url, err
+                AppError::ClientError(Self::request_error_message(
+                    "download_object_via_signed_url request failed",
+                    &safe_url,
+                    err,
                 ))
             })?;
 
@@ -223,9 +242,10 @@ impl AwsService {
         }
 
         let bytes = response.bytes().await.map_err(|err| {
-            AppError::ClientError(format!(
-                "download_object_via_signed_url read body failed: url={} err={}",
-                safe_url, err
+            AppError::ClientError(Self::request_error_message(
+                "download_object_via_signed_url read body failed",
+                &safe_url,
+                err,
             ))
         })?;
         Ok(bytes.to_vec())
@@ -245,9 +265,10 @@ impl AwsService {
             .send()
             .await
             .map_err(|err| {
-                AppError::ClientError(format!(
-                    "put_object_via_signed_url request failed: url={} err={}",
-                    safe_url, err
+                AppError::ClientError(Self::request_error_message(
+                    "put_object_via_signed_url request failed",
+                    &safe_url,
+                    err,
                 ))
             })?;
 
@@ -265,6 +286,10 @@ impl AwsService {
 
     fn redact_url(url: &str) -> String {
         url.split('?').next().unwrap_or(url).to_string()
+    }
+
+    fn request_error_message(context: &str, safe_url: &str, error: reqwest::Error) -> String {
+        format!("{context}: url={safe_url} err={}", error.without_url())
     }
 
     async fn build_client(cfg: &OssConfig) -> AppResult<AwsClient> {
@@ -285,6 +310,11 @@ impl AwsService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::{
+        aws::sts_service::{AwsProviderConfig, UcloudConfig, UcloudS3Config},
+        awssts::ucloud::UcloudStsConfig,
+    };
 
     fn sample_aws_config(cos_type: &str) -> AwsConfig {
         AwsConfig {
@@ -312,6 +342,28 @@ mod tests {
         }
     }
 
+    fn sample_ucloud_provider_config() -> AwsProviderConfig {
+        AwsProviderConfig::Ucloud(UcloudConfig {
+            s3: UcloudS3Config {
+                access_key_id: "ucloud-token-id".to_string(),
+                access_key_secret: "ucloud-token-secret".to_string(),
+                endpoint: "https://s3-cn-sh2.ufileos.com".to_string(),
+                region: "cn-sh2".to_string(),
+                bucket: "lanningcloud".to_string(),
+                expiration: 3600,
+            },
+            sts: UcloudStsConfig {
+                endpoint: "https://api.ucloud.cn".to_string(),
+                public_key: "iam-public-key".to_string(),
+                private_key: "iam-private-key".to_string(),
+                role_urn: "ucs:iam::123456789:role/lanningcloud-us3".to_string(),
+                role_session_name: "lanningcloud".to_string(),
+                duration_seconds: 3600,
+                policy: None,
+            },
+        })
+    }
+
     #[test]
     fn aliyun_oss_config_normalizes_sdk_endpoint() {
         let config = sample_aws_config("aliyun");
@@ -332,5 +384,86 @@ mod tests {
             oss_config.sdk_endpoint(),
             "https://minio.internal.example.com"
         );
+        assert!(oss_config.force_path_style);
+
+        let rustfs_config = OssConfig::from_env_config(&sample_aws_config("rustfs"));
+        assert!(rustfs_config.force_path_style);
+    }
+
+    #[test]
+    fn ucloud_provider_maps_to_path_style_s3_config() {
+        let config = sample_ucloud_provider_config();
+        let oss_config = OssConfig::from_provider_config(&config);
+
+        assert_eq!(oss_config.bucket, "lanningcloud");
+        assert_eq!(oss_config.region, "cn-sh2");
+        assert_eq!(oss_config.endpoint, "https://s3-cn-sh2.ufileos.com");
+        assert_eq!(oss_config.access_key, "ucloud-token-id");
+        assert_eq!(oss_config.secret_key, "ucloud-token-secret");
+        assert!(oss_config.force_path_style);
+    }
+
+    #[tokio::test]
+    async fn ucloud_provider_presigned_get_and_put_use_path_style_and_sigv4() {
+        let config = sample_ucloud_provider_config();
+        let oss_config = OssConfig::from_provider_config(&config);
+        let client = AwsService::build_client(&oss_config)
+            .await
+            .expect("client should build");
+
+        let signed_url = client
+            .get_presigned_url("images/test.png", Duration::from_secs(60))
+            .await
+            .expect("URL should sign without network access");
+        let url = url::Url::parse(&signed_url).expect("signed URL should parse");
+
+        assert_eq!(url.host_str(), Some("s3-cn-sh2.ufileos.com"));
+        assert_eq!(url.path(), "/lanningcloud/images/test.png");
+        let query = url
+            .query_pairs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(
+            query.get("X-Amz-Algorithm").map(|value| value.as_ref()),
+            Some("AWS4-HMAC-SHA256")
+        );
+        assert!(query.contains_key("X-Amz-Signature"));
+
+        let signed_put_url = client
+            .get_presigned_put_url("images/test.png", Duration::from_secs(60))
+            .await
+            .expect("PUT URL should sign without network access");
+        let put_url = url::Url::parse(&signed_put_url).expect("signed PUT URL should parse");
+
+        assert_eq!(put_url.host_str(), Some("s3-cn-sh2.ufileos.com"));
+        assert_eq!(put_url.path(), "/lanningcloud/images/test.png");
+        assert!(
+            put_url
+                .query_pairs()
+                .any(|(name, _)| name == "X-Amz-Signature")
+        );
+    }
+
+    #[tokio::test]
+    async fn signed_request_transport_errors_do_not_expose_presigned_query_parameters() {
+        let signed_url = "http://127.0.0.1:1/lanningcloud/images/test.png?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=TOKEN_sensitive&X-Amz-Signature=sensitive-signature";
+        let error = reqwest::Client::builder()
+            .timeout(Duration::from_millis(200))
+            .build()
+            .expect("HTTP client should build")
+            .put(signed_url)
+            .send()
+            .await
+            .expect_err("the reserved local port should reject the request");
+
+        let rendered = AwsService::request_error_message(
+            "put_object_via_signed_url",
+            &AwsService::redact_url(signed_url),
+            error,
+        );
+
+        assert!(rendered.contains("http://127.0.0.1:1/lanningcloud/images/test.png"));
+        assert!(!rendered.contains("X-Amz-"));
+        assert!(!rendered.contains("TOKEN_sensitive"));
+        assert!(!rendered.contains("sensitive-signature"));
     }
 }

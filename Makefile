@@ -112,6 +112,7 @@ dry-run: ## Dry-run publish to crates.io
 	$(call git_commit_if_needed)
 	$(CARGO) publish -p neocrates --dry-run --registry crates-io
 
+# Usage: make publish m="your commit message"
 publish: ## Publish to crates.io (requires cargo login)
 	@echo "===> publish neocrates"
 	$(call git_commit_if_needed)

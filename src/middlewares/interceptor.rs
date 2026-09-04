@@ -374,9 +374,20 @@ fn insert_auth_fields(obj: &mut serde_json::Map<String, Value>, request: &mut Re
 
 #[cfg(test)]
 mod tests {
-    use super::authorize_uri_permissions;
+    use std::sync::Arc;
+
+    use axum::{
+        Router,
+        body::Body,
+        http::{Request, StatusCode},
+        middleware,
+        routing::get,
+    };
+    use tower::ServiceExt;
+
+    use super::{authorize_uri_permissions, interceptor};
     use crate::middlewares::{
-        models::CACHE_PERMS,
+        models::{CACHE_PERMS, MiddlewareConfig},
         token_store::{default_in_memory_store, store_set},
     };
     use crate::response::error::AppError;
@@ -395,6 +406,28 @@ mod tests {
             .await
             .expect("failed to seed permissions");
         store
+    }
+
+    #[tokio::test]
+    async fn anonymous_request_without_proxy_ip_headers_returns_unauthorized() {
+        let config = Arc::new(MiddlewareConfig {
+            token_store: default_in_memory_store(),
+            ignore_urls: Vec::new(),
+            pms_ignore_urls: Vec::new(),
+            prefix: String::new(),
+            auth_basics: Vec::new(),
+            enable_auth: true,
+        });
+        let router = Router::new()
+            .route("/", get(|| async { "ok" }))
+            .layer(middleware::from_fn_with_state(config, interceptor));
+
+        let response = router
+            .oneshot(Request::new(Body::empty()))
+            .await
+            .expect("middleware response");
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

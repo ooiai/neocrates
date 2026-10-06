@@ -1,6 +1,6 @@
 use axum::{
     body::{Body, Bytes},
-    extract::{Request, State},
+    extract::{OriginalUri, Request, State},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -154,8 +154,15 @@ pub async fn interceptor(
         let tid = auth_model.tid;
         let ouid = auth_model.ouid;
 
+        // Permission actions use full backend paths, including nested router prefixes.
+        let permission_uri = request
+            .extensions()
+            .get::<OriginalUri>()
+            .map(|original| original.0.path())
+            .unwrap_or_else(|| request.uri().path());
         if let Err(err) =
-            authorize_uri_permissions(token_store.as_ref(), &uri, &rids, uid, tid, ouid).await
+            authorize_uri_permissions(token_store.as_ref(), permission_uri, &rids, uid, tid, ouid)
+                .await
         {
             tracing::warn!(
                 "Middleware permission denied: uid={} tid={} ouid={} rids={:?} pmsids={:?} uri={} err={}",
@@ -164,7 +171,7 @@ pub async fn interceptor(
                 ouid,
                 rids,
                 pmsids,
-                uri,
+                permission_uri,
                 err
             );
             return err.into_response();
@@ -194,6 +201,7 @@ pub async fn interceptor(
     response
 }
 
+/// Allow only an explicit path from any role's comma-separated permission actions.
 async fn authorize_uri_permissions(
     token_store: &dyn TokenStore,
     uri: &str,
@@ -248,7 +256,12 @@ async fn authorize_uri_permissions(
             }
         };
 
-        if perms.iter().any(|perm_uri| perm_uri.contains(uri)) {
+        if perms.iter().any(|action| {
+            action
+                .split(',')
+                .map(str::trim)
+                .any(|allowed_path| allowed_path == uri)
+        }) {
             tracing::info!(
                 "Middleware permission granted: uid={} tid={} ouid={} rid={} uri={}",
                 uid,
@@ -379,6 +392,7 @@ mod tests {
     use axum::{
         Router,
         body::Body,
+        extract::OriginalUri,
         http::{Request, StatusCode},
         middleware,
         routing::get,
@@ -387,7 +401,7 @@ mod tests {
 
     use super::{authorize_uri_permissions, interceptor};
     use crate::middlewares::{
-        models::{CACHE_PERMS, MiddlewareConfig},
+        models::{AuthModel, CACHE_AUTH_TOKEN, CACHE_PERMS, MiddlewareConfig},
         token_store::{default_in_memory_store, store_set},
     };
     use crate::response::error::AppError;
@@ -536,12 +550,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn authorize_uri_permissions_allows_when_permission_contains_request_uri() {
+    async fn authorize_uri_permissions_forbids_when_permission_only_contains_request_uri() {
         let store = seed_role_permissions(1, &["/user/list"]).await;
 
         let result = authorize_uri_permissions(store.as_ref(), "/user", &[1], 7, 8, 9).await;
 
-        assert!(result.is_ok());
+        assert!(matches!(result, Err(AppError::Forbidden)));
     }
 
     #[tokio::test]
@@ -551,5 +565,222 @@ mod tests {
         let result = authorize_uri_permissions(store.as_ref(), "/user/list", &[1], 7, 8, 9).await;
 
         assert!(matches!(result, Err(AppError::Forbidden)));
+    }
+
+    /// Seed one authenticated user and one role for real router checks.
+    async fn permission_config(permission: &str) -> Arc<MiddlewareConfig> {
+        let store = seed_role_permissions(1, &[permission]).await;
+        let auth = AuthModel {
+            uid: 7,
+            tid: 8,
+            ouid: 9,
+            mobile: String::new(),
+            nickname: String::new(),
+            username: String::new(),
+            tname: String::new(),
+            ouname: String::new(),
+            rids: vec![1],
+            pmsids: Vec::new(),
+        };
+        store_set(
+            store.as_ref(),
+            &format!("{}test-token", CACHE_AUTH_TOKEN),
+            &auth,
+            None,
+        )
+        .await
+        .expect("failed to seed auth token");
+        Arc::new(MiddlewareConfig {
+            token_store: store,
+            ignore_urls: Vec::new(),
+            pms_ignore_urls: Vec::new(),
+            prefix: String::new(),
+            auth_basics: Vec::new(),
+            enable_auth: true,
+        })
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_matches_complete_comma_separated_actions() {
+        let store = seed_role_permissions(
+            1,
+            &[" , /shared/common/header_context , , /shared/app_settings/current, "],
+        )
+        .await;
+        for uri in [
+            "/shared/common/header_context",
+            "/shared/app_settings/current",
+        ] {
+            let result = authorize_uri_permissions(store.as_ref(), uri, &[1], 7, 8, 9).await;
+            assert!(result.is_ok(), "explicit action must be allowed: {uri}");
+        }
+        for uri in [
+            "/shared/common/header",
+            "/common/header_context",
+            "/shared/app_settings/current_extra",
+            "/shared/app_settings/current/",
+            "/SHARED/app_settings/current",
+            "/",
+        ] {
+            let result = authorize_uri_permissions(store.as_ref(), uri, &[1], 7, 8, 9).await;
+            assert!(
+                matches!(result, Err(AppError::Forbidden)),
+                "unexpected grant: {uri}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn authorize_uri_permissions_forbids_empty_roles_or_actions() {
+        let store = seed_role_permissions(1, &["", " , , "]).await;
+        for roles in [&[][..], &[1][..]] {
+            let result =
+                authorize_uri_permissions(store.as_ref(), "/user/list", roles, 7, 8, 9).await;
+            assert!(matches!(result, Err(AppError::Forbidden)));
+        }
+    }
+
+    #[tokio::test]
+    async fn nested_router_authorizes_only_explicit_full_paths() {
+        for (permission, uri, expected) in [
+            ("/base/users/page", "/base/users/page", StatusCode::OK),
+            (
+                "/base/users/page_tenant_assignments",
+                "/base/users/page_tenant_assignments",
+                StatusCode::OK,
+            ),
+            (
+                "/base/users/page_tenant_assignments",
+                "/base/users/page",
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                "/base/users/page",
+                "/base/users/page_tenant_assignments",
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                "/base/users/page",
+                "/psych/users/page",
+                StatusCode::FORBIDDEN,
+            ),
+            ("/users/page", "/base/users/page", StatusCode::FORBIDDEN),
+            (
+                "/base/users/page",
+                "/base/users/page?filter=active",
+                StatusCode::OK,
+            ),
+            (
+                " /base/users/page , /psych/users/page ",
+                "/base/users/page",
+                StatusCode::OK,
+            ),
+            (
+                " /base/users/page , /psych/users/page ",
+                "/psych/users/page",
+                StatusCode::OK,
+            ),
+        ] {
+            let config = permission_config(permission).await;
+            let child = Router::new()
+                .route("/users/page", get(|| async { "ok" }))
+                .route("/users/page_tenant_assignments", get(|| async { "ok" }))
+                .layer(middleware::from_fn_with_state(config, interceptor));
+            let router = Router::new()
+                .nest("/base", child.clone())
+                .nest("/psych", child);
+            let response = router
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header("Authorization", "Bearer test-token")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .expect("middleware response");
+            assert_eq!(
+                response.status(),
+                expected,
+                "permission={permission}, uri={uri}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn flat_router_authorizes_with_or_without_original_uri() {
+        for remove_original_uri in [false, true] {
+            let config = permission_config("/users/page").await;
+            let mut router = Router::new()
+                .route("/users/page", get(|| async { "ok" }))
+                .layer(middleware::from_fn_with_state(config, interceptor));
+            if remove_original_uri {
+                router = router.layer(middleware::from_fn(
+                    |mut request: Request<Body>, next: middleware::Next| async move {
+                        request.extensions_mut().remove::<OriginalUri>();
+                        next.run(request).await
+                    },
+                ));
+            }
+            let response = router
+                .oneshot(
+                    Request::builder()
+                        .uri("/users/page?filter=active")
+                        .header("Authorization", "Bearer test-token")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .expect("middleware response");
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "remove_original_uri={remove_original_uri}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn nested_router_preserves_local_ignore_and_basic_prefixes() {
+        for (basic, authorization, expected) in [
+            (false, None, StatusCode::OK),
+            (true, Some("Basic test-basic"), StatusCode::OK),
+            (true, Some("Basic incorrect"), StatusCode::UNAUTHORIZED),
+            (true, None, StatusCode::UNAUTHORIZED),
+        ] {
+            let config = Arc::new(MiddlewareConfig {
+                token_store: default_in_memory_store(),
+                ignore_urls: if basic {
+                    Vec::new()
+                } else {
+                    vec!["/public".into()]
+                },
+                pms_ignore_urls: if basic {
+                    vec!["/public".into()]
+                } else {
+                    Vec::new()
+                },
+                prefix: String::new(),
+                auth_basics: vec!["test-basic".into()],
+                enable_auth: true,
+            });
+            let child = Router::new()
+                .route("/public/status", get(|| async { "ok" }))
+                .layer(middleware::from_fn_with_state(config, interceptor));
+            let router = Router::new().nest("/base", child);
+            let mut request = Request::builder().uri("/base/public/status");
+            if let Some(authorization) = authorization {
+                request = request.header("Authorization", authorization);
+            }
+            let response = router
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .expect("middleware response");
+            assert_eq!(
+                response.status(),
+                expected,
+                "basic={basic}, authorization={authorization:?}"
+            );
+        }
     }
 }

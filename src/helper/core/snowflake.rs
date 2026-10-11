@@ -132,8 +132,27 @@ pub fn generate_snowflake_id() -> i64 {
     generator.generate() as i64
 }
 
+/// Parses an optional process-level node ID; invalid explicit values never use the IP default.
+fn configured_sonyflake_machine_id(value: Result<String, std::env::VarError>) -> Option<u16> {
+    const INVALID_MACHINE_ID: &str =
+        "SONYFLAKE_MACHINE_ID must be a decimal integer between 0 and 65535";
+
+    match value {
+        Ok(value) => Some(value.trim().parse().expect(INVALID_MACHINE_ID)),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => panic!("{INVALID_MACHINE_ID}"),
+    }
+}
+
 static SONYFLAKE: Lazy<Mutex<sonyflake::Sonyflake>> = Lazy::new(|| {
-    let sf = sonyflake::Sonyflake::new().unwrap();
+    let sf = match configured_sonyflake_machine_id(std::env::var("SONYFLAKE_MACHINE_ID")) {
+        // Independent processes must have distinct node IDs, even when they share an IP.
+        Some(machine_id) => sonyflake::Sonyflake::builder()
+            .machine_id(&|| Ok(machine_id))
+            .finalize(),
+        None => sonyflake::Sonyflake::new(),
+    }
+    .expect("Failed to initialize Sonyflake");
     Mutex::new(sf)
 });
 
@@ -141,8 +160,14 @@ static SONYFLAKE: Lazy<Mutex<sonyflake::Sonyflake>> = Lazy::new(|| {
 ///
 /// Sonyflake is a distributed unique ID generator inspired by Twitter's Snowflake.
 /// It has a longer lifetime (174 years) and can work on more distributed machines.
-/// This implementation automatically configures the machine ID based on the host's IP address,
-/// making it suitable for distributed environments (e.g., Kubernetes, Docker).
+/// Set `SONYFLAKE_MACHINE_ID` to a decimal `u16` before the first call to configure the node ID.
+/// Each independent generator process sharing an ID namespace must use a distinct node ID.
+/// If unset, the existing private IPv4-derived default is preserved; that default does not
+/// guarantee uniqueness across processes, containers, or subnets.
+/// The node ID is read once and does not change after initialization.
+///
+/// # Panics
+/// Panics if an explicitly configured node ID is invalid or Sonyflake initialization fails.
 ///
 /// # Returns
 /// - `i64`: A unique sonyflake ID.
@@ -218,6 +243,65 @@ mod tests {
                 all[i],
                 all[i - 1]
             );
+        }
+    }
+
+    #[test]
+    fn sonyflake_machine_id_preserves_unset_default() {
+        assert_eq!(
+            configured_sonyflake_machine_id(Err(std::env::VarError::NotPresent)),
+            None
+        );
+    }
+
+    #[test]
+    fn sonyflake_machine_id_accepts_u16_boundaries() {
+        for (value, expected) in [("0", 0), ("42", 42), ("65535", 65535), (" 42 ", 42)] {
+            assert_eq!(
+                configured_sonyflake_machine_id(Ok(value.into())),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn sonyflake_machine_id_rejects_invalid_explicit_values() {
+        for value in ["", " ", "abc", "-1", "65536", "1.5"] {
+            assert!(
+                std::panic::catch_unwind(|| configured_sonyflake_machine_id(Ok(value.into())))
+                    .is_err(),
+                "invalid configured node ID was accepted: {value}"
+            );
+        }
+        assert!(
+            std::panic::catch_unwind(|| configured_sonyflake_machine_id(Err(
+                std::env::VarError::NotUnicode(std::ffi::OsString::new())
+            )))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn sonyflake_distinct_machine_ids_preserve_format_and_uniqueness() {
+        let node_a = || Ok(1);
+        let node_b = || Ok(2);
+        let a = sonyflake::Sonyflake::builder()
+            .machine_id(&node_a)
+            .finalize()
+            .unwrap();
+        let b = sonyflake::Sonyflake::builder()
+            .machine_id(&node_b)
+            .finalize()
+            .unwrap();
+        let mut ids = HashSet::new();
+
+        for _ in 0..1_000 {
+            for (generator, node_id) in [(&a, 1), (&b, 2)] {
+                let id = generator.next_id().unwrap();
+                assert!(id <= i64::MAX as u64);
+                assert_eq!(sonyflake::decompose(id).machine_id, node_id);
+                assert!(ids.insert(id), "duplicate ID across distinct nodes: {id}");
+            }
         }
     }
 

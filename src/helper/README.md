@@ -154,6 +154,13 @@ See the runnable example: [`../../examples/axum_extractor_example.rs`](../../exa
 ## Key points and gotchas
 
 - `snowflake.rs` contains both a custom Snowflake generator and a Sonyflake wrapper.
+- Set `SONYFLAKE_MACHINE_ID` to a decimal integer from `0` to `65535` in each ID-generating
+  process environment before the first `generate_sonyflake_id()` call. It is read once.
+  Each independent process sharing an ID namespace needs a distinct value, including
+  processes on the same host. Unset preserves the private IPv4-derived default; that
+  default does not guarantee uniqueness across containers or subnets. Invalid explicit
+  values fail initialization instead of falling back. This does not allocate or check
+  IDs across the cluster; avoid values already used by explicit or IP-derived nodes.
 - `hashid.rs` uses Crockford Base32-style encoding to present numeric IDs as compact strings.
 - `Utils::is_cn_mobile()` and related helpers are pragmatic validations, not telecom-spec validators.
 - `retry_async()` decides retryability from error-message text; use `retry_async_with()` when you need a custom predicate.

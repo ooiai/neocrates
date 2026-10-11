@@ -436,6 +436,7 @@ Related docs:
 | Variable | Used by | Notes |
 | --- | --- | --- |
 | `ENV` | `helper::core::loader` | Controls environment-specific YAML config file search. |
+| `SONYFLAKE_MACHINE_ID` | `helper::core::snowflake` | Optional decimal `u16`, read on first ID generation; must differ for each independent generator process. Unset preserves the IPv4-derived default. |
 | `RUST_LOG` | `logger` | Overrides configured tracing level. |
 | `DATABASE_URL` | `sqlxhelper::from_env`, examples | PostgreSQL connection string. |
 | `DATABASE_POOL_SIZE` | `sqlxhelper::from_env`, examples | SQLx pool size. |

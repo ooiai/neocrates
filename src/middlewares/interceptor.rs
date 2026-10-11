@@ -1,6 +1,6 @@
 use axum::{
     body::{Body, Bytes},
-    extract::{Request, State},
+    extract::{OriginalUri, Request, State},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -42,6 +42,14 @@ pub async fn interceptor(
     let pms_ignore_urls = &config.pms_ignore_urls;
     let auth_basics = &config.auth_basics;
 
+    // Router nesting strips group prefixes from request.uri(); grants use full paths.
+    // Keep the nested URI below for the existing ignore/PMS configuration contract.
+    let permission_uri = request
+        .extensions()
+        .get::<OriginalUri>()
+        .map(|original| original.0.path())
+        .unwrap_or_else(|| request.uri().path())
+        .to_owned();
     let (request_ip, uri, method) = get_request_host(&mut request);
     tracing::info!(
         "Middleware interceptor - client_ip: {} method: {} uri: {:?}",
@@ -155,7 +163,8 @@ pub async fn interceptor(
         let ouid = auth_model.ouid;
 
         if let Err(err) =
-            authorize_uri_permissions(token_store.as_ref(), &uri, &rids, uid, tid, ouid).await
+            authorize_uri_permissions(token_store.as_ref(), &permission_uri, &rids, uid, tid, ouid)
+                .await
         {
             tracing::warn!(
                 "Middleware permission denied: uid={} tid={} ouid={} rids={:?} pmsids={:?} uri={} err={}",
@@ -164,7 +173,7 @@ pub async fn interceptor(
                 ouid,
                 rids,
                 pmsids,
-                uri,
+                permission_uri,
                 err
             );
             return err.into_response();
@@ -194,6 +203,7 @@ pub async fn interceptor(
     response
 }
 
+/// Requires an exact action path from at least one usable role permission cache.
 async fn authorize_uri_permissions(
     token_store: &dyn TokenStore,
     uri: &str,
@@ -248,7 +258,11 @@ async fn authorize_uri_permissions(
             }
         };
 
-        if perms.iter().any(|perm_uri| perm_uri.contains(uri)) {
+        if perms
+            .iter()
+            .flat_map(|action| action.split(','))
+            .any(|allowed_uri| allowed_uri.trim() == uri)
+        {
             tracing::info!(
                 "Middleware permission granted: uid={} tid={} ouid={} rid={} uri={}",
                 uid,
@@ -381,13 +395,13 @@ mod tests {
         body::Body,
         http::{Request, StatusCode},
         middleware,
-        routing::get,
+        routing::{get, post},
     };
     use tower::ServiceExt;
 
     use super::{authorize_uri_permissions, interceptor};
     use crate::middlewares::{
-        models::{CACHE_PERMS, MiddlewareConfig},
+        models::{AuthModel, CACHE_AUTH_TOKEN, CACHE_PERMS, MiddlewareConfig},
         token_store::{default_in_memory_store, store_set},
     };
     use crate::response::error::AppError;
@@ -536,12 +550,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn authorize_uri_permissions_allows_when_permission_contains_request_uri() {
+    async fn authorize_uri_permissions_forbids_when_permission_only_contains_request_uri() {
         let store = seed_role_permissions(1, &["/user/list"]).await;
 
         let result = authorize_uri_permissions(store.as_ref(), "/user", &[1], 7, 8, 9).await;
 
-        assert!(result.is_ok());
+        assert!(matches!(result, Err(AppError::Forbidden)));
     }
 
     #[tokio::test]
@@ -551,5 +565,174 @@ mod tests {
         let result = authorize_uri_permissions(store.as_ref(), "/user/list", &[1], 7, 8, 9).await;
 
         assert!(matches!(result, Err(AppError::Forbidden)));
+    }
+
+    /// Seeds a session and grants for real router/middleware boundary checks.
+    async fn nested_config(actions: &[&str]) -> MiddlewareConfig {
+        let store = seed_role_permissions(1, actions).await;
+        let auth: AuthModel = serde_json::from_value(serde_json::json!({
+            "uid": 7, "tid": 8, "ouid": 9, "rids": [1]
+        }))
+        .expect("auth fixture");
+        store_set(
+            store.as_ref(),
+            &format!("{CACHE_AUTH_TOKEN}test-token"),
+            &auth,
+            None,
+        )
+        .await
+        .expect("seed session");
+        MiddlewareConfig {
+            token_store: store,
+            ignore_urls: Vec::new(),
+            pms_ignore_urls: Vec::new(),
+            prefix: String::new(),
+            auth_basics: Vec::new(),
+            enable_auth: true,
+        }
+    }
+
+    /// Exercises OriginalUri using group nesting, with a real token and cache lookup.
+    async fn nested_status(
+        config: MiddlewareConfig,
+        prefix: &str,
+        route: &str,
+        target: &str,
+        authorization: Option<&str>,
+    ) -> StatusCode {
+        let nested = Router::new()
+            .route(route, post(|| async { StatusCode::NO_CONTENT }))
+            .layer(middleware::from_fn_with_state(
+                Arc::new(config),
+                interceptor,
+            ));
+        let router = if prefix.is_empty() {
+            nested
+        } else {
+            Router::new().nest(prefix, nested)
+        };
+        let mut request = Request::builder().method("POST").uri(target);
+        if let Some(header) = authorization {
+            request = request.header("Authorization", header);
+        }
+        router
+            .oneshot(request.body(Body::empty()).expect("request"))
+            .await
+            .expect("response")
+            .status()
+    }
+
+    #[tokio::test]
+    async fn nested_permissions_do_not_grant_shorter_or_other_module_actions() {
+        for (prefix, route, target, grant) in [
+            (
+                "/base",
+                "/perms/remove",
+                "/base/perms/remove",
+                "/base/perms/remove_cascade",
+            ),
+            (
+                "/psych",
+                "/admins/update",
+                "/psych/admins/update",
+                "/psych/admins/update_status",
+            ),
+            (
+                "/base",
+                "/perms/remove",
+                "/base/perms/remove",
+                "/psych/perms/remove",
+            ),
+        ] {
+            assert_eq!(
+                nested_status(
+                    nested_config(&[grant]).await,
+                    prefix,
+                    route,
+                    target,
+                    Some("Bearer test-token")
+                )
+                .await,
+                StatusCode::FORBIDDEN,
+                "{target} from {grant}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_paths_keep_comma_groups_query_tokens_and_unnested_routes() {
+        for (prefix, route, target, grant, auth) in [
+            (
+                "/base",
+                "/perms/remove",
+                "/base/perms/remove",
+                " /base/perms/get , /base/perms/remove ",
+                Some("Bearer test-token"),
+            ),
+            (
+                "/psych",
+                "/submissions/get",
+                "/psych/submissions/get?accessToken=test-token",
+                "/psych/submissions/get",
+                None,
+            ),
+            (
+                "",
+                "/user/list",
+                "/user/list",
+                "/user/list",
+                Some("Bearer test-token"),
+            ),
+            (
+                "/web/join",
+                "/",
+                "/web/join",
+                "/web/join",
+                Some("Bearer test-token"),
+            ),
+        ] {
+            assert_eq!(
+                nested_status(nested_config(&[grant]).await, prefix, route, target, auth).await,
+                StatusCode::NO_CONTENT,
+                "{target}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn public_and_pms_ignore_rules_keep_nested_path_semantics() {
+        let mut public = nested_config(&[]).await;
+        public.ignore_urls.push("/signin/".to_string());
+        assert_eq!(
+            nested_status(
+                public,
+                "/auth",
+                "/signin/tenants",
+                "/auth/signin/tenants",
+                None
+            )
+            .await,
+            StatusCode::NO_CONTENT
+        );
+        for (header, expected) in [
+            (Some("Basic fixture-basic"), StatusCode::NO_CONTENT),
+            (Some("Basic wrong"), StatusCode::UNAUTHORIZED),
+            (None, StatusCode::UNAUTHORIZED),
+        ] {
+            let mut pms = nested_config(&[]).await;
+            pms.pms_ignore_urls.push("/signin/".to_string());
+            pms.auth_basics.push("fixture-basic".to_string());
+            assert_eq!(
+                nested_status(
+                    pms,
+                    "/auth",
+                    "/signin/tenants",
+                    "/auth/signin/tenants",
+                    header
+                )
+                .await,
+                expected
+            );
+        }
     }
 }

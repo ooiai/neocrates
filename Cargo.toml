@@ -1,6 +1,6 @@
 [package]
 name = "neocrates"
-version = "0.2.5"
+version = "0.2.6"
 authors = ["hamerkillers@gmail.com"]
 edition = "2024"
 description = "A comprehensive Rust library for various utilities and helpers"
@@ -101,6 +101,8 @@ indexmap = "2"
 strum = "0.28"
 strum_macros = "0.28"
 validator = "0.20"
+idcard = "0.3.0"
+phonenumber = "0.3.10"
 bon = "3.8"
 sonyflake = "0.4"
 

@@ -13,3 +13,4 @@ pub mod snowflake;
 pub mod text_chunks;
 pub mod tools;
 pub mod utils;
+pub mod validator;

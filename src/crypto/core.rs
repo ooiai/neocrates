@@ -1,6 +1,6 @@
 use argon2::{
     Argon2,
-    password_hash::{self, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{self, PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 
 use anyhow::Error;
@@ -33,19 +33,9 @@ impl Crypto {
     /// * `Ok(String)` - On success, returns the PHC format hash string.
     /// * `Err(password_hash::Error)` - On failure, returns an error.
     pub fn hash_password(password: &str) -> Result<String, password_hash::Error> {
-        let mut salt_bytes = [0u8; 16];
-        let mut rng = rand::rng();
-        rng.fill(&mut salt_bytes);
-        let salt = SaltString::encode_b64(&salt_bytes)?;
-
-        // Argon2::default() uses the recommended secure parameters.
-        let argon2 = Argon2::default();
-
-        // Perform the hash calculation.
-        let password_hash = argon2
-            .hash_password(password.as_bytes(), &salt)?
-            .to_string();
-        Ok(password_hash)
+        Ok(Argon2::default()
+            .hash_password(password.as_bytes())?
+            .to_string())
     }
 
     /// Verifies if a password matches a given hash.
@@ -124,6 +114,18 @@ impl Crypto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_hashes_remain_compatible() {
+        // Generated with argon2 0.5.3 and the previous default parameters.
+        let legacy = "$argon2id$v=19$m=19456,t=2,p=1$bmVvY3JhdGVzLXRlc3QwMQ$N1TomCDkM2vDjvwfB/I8UJSwuSMxPDb+6cGC/Ql4r9A";
+        assert!(Crypto::verify_password("test-password", legacy));
+        let hash = Crypto::hash_password("test-password").unwrap();
+        assert!(Crypto::verify_password("test-password", &hash));
+        assert!(!Crypto::verify_password("wrong", &hash));
+        assert!(!Crypto::verify_password("test-password", "invalid"));
+    }
+
     #[test]
     fn test_generate_basic_auth_key() {
         let key = "topedu::auth";

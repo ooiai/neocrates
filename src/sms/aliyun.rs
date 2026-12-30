@@ -33,7 +33,7 @@ impl<'a> Aliyun<'a> {
     /// init access key
     ///
     /// ```rust,no_run
-    /// use crate::sms::aliyun::Aliyun;
+    /// use neocrates::sms::aliyun::Aliyun;
     ///
     /// let aliyun = Aliyun::new("xxxx", "xxxx");
     ///
@@ -48,15 +48,15 @@ impl<'a> Aliyun<'a> {
     /// send_sms
     ///
     /// ```rust,no_run
-    /// use crate::sms::aliyun::Aliyun;
-    /// use rand::prelude::*;
+    /// use neocrates::sms::aliyun::Aliyun;
     ///
+    /// # #[tokio::main]
+    /// # async fn main() {
     /// let aliyun = Aliyun::new("xxxx", "xxxx");
     ///
-    /// let mut rng = rand::thread_rng();
     /// let code = format!(
     ///     r#"{{"code":"{}","product":"EchoLi"}}"#,
-    ///     rng.gen_range(1000..=9999)
+    ///     rand::random_range(1000..=9999)
     /// );
     ///
     /// let resp = aliyun
@@ -65,6 +65,7 @@ impl<'a> Aliyun<'a> {
     ///     .unwrap();
     ///
     /// println!("{:?}", resp);
+    /// # }
     /// ```
     pub async fn send_sms(
         &self,

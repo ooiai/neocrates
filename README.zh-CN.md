@@ -28,7 +28,7 @@
 | `logger`   | 结构化 tracing-subscriber 日志                                  |
 | `full`     | 以上全部                                                       |
 
-**最低支持 Rust 版本（MSRV）**：Rust 1.84+（edition 2024）
+**Rust 版本**：当前全功能依赖要求 Rust 1.95 或更高版本（edition 2024）。
 
 ---
 
@@ -37,10 +37,10 @@
 ```toml
 [dependencies]
 # 全功能 —— 快速上手
-neocrates = { version = "0.1", features = ["full"] }
+neocrates = { version = "0.3", features = ["full"] }
 
 # 按需选择 —— 推荐用于生产环境（更小的二进制体积）
-neocrates = { version = "0.1", default-features = false, features = ["web", "redis", "logger"] }
+neocrates = { version = "0.3", default-features = false, features = ["web", "redis", "logger"] }
 ```
 
 ---

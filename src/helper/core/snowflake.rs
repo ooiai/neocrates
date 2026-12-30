@@ -181,7 +181,7 @@ static SONYFLAKE: Lazy<Mutex<sonyflake::Sonyflake>> = Lazy::new(|| {
 /// ```
 pub fn generate_sonyflake_id() -> i64 {
     let sf = SONYFLAKE.lock().unwrap();
-    sf.next_id().unwrap() as i64
+    sf.next_id().unwrap().to_u64() as i64
 }
 
 #[cfg(test)]
@@ -298,7 +298,7 @@ mod tests {
         for _ in 0..1_000 {
             for (generator, node_id) in [(&a, 1), (&b, 2)] {
                 let id = generator.next_id().unwrap();
-                assert!(id <= i64::MAX as u64);
+                assert!(id.to_u64() <= i64::MAX as u64);
                 assert_eq!(sonyflake::decompose(id).machine_id, node_id);
                 assert!(ids.insert(id), "duplicate ID across distinct nodes: {id}");
             }

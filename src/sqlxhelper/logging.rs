@@ -52,7 +52,10 @@
 //   SQL_LOG override → call `set_sql_logging(true/false)` during app init.
 //   Default          → enabled only in debug builds.
 
+use futures_core::{future::BoxFuture, stream::BoxStream};
 use once_cell::sync::OnceCell;
+use sqlx::{Database, Describe, Either, Execute, Executor, SqlStr};
+use std::panic::Location;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::info;
 
@@ -82,8 +85,11 @@ pub fn is_sql_logging_enabled() -> bool {
 /// written — exactly what you want for query tracing.
 #[track_caller]
 pub fn log_query(sql: &str) {
+    log_query_at(sql, Location::caller());
+}
+
+fn log_query_at(sql: &str, loc: &Location<'_>) {
     if is_sql_logging_enabled() {
-        let loc = std::panic::Location::caller();
         info!(
             target: "sql",
             "[{}:{}:{}]\n  sql | {}",
@@ -97,14 +103,91 @@ pub fn log_query(sql: &str) {
 
 // ── Macros ────────────────────────────────────────────────────────────────────
 //
-// All macros follow the same pattern:
-//   1. Bind the query expression to a local so it is only evaluated once.
-//   2. Log the SQL via `log_query` (location is the macro call site).
-//   3. Return the future — the caller must `.await` it.
-//
-// `$exec` can be any sqlx `Executor`:
-//   • `pool.pool()` or `&*pool`  (SqlxPool / &PgPool)
-//   • `&mut tx`                  (inside a transaction)
+// SQLx 0.9 consumes the query in Execute::sql. Observe it when the driver
+// requests the SQL, leaving bindings, prepared statements and row mappers intact.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Logged<T> {
+    inner: T,
+    caller: &'static Location<'static>,
+}
+
+impl<T> Logged<T> {
+    #[track_caller]
+    pub fn new(inner: T) -> Self {
+        Self {
+            inner,
+            caller: Location::caller(),
+        }
+    }
+}
+
+impl<'q, DB: Database, Q: Execute<'q, DB>> Execute<'q, DB> for Logged<Q> {
+    fn sql(self) -> SqlStr {
+        let sql = self.inner.sql();
+        log_query_at(sql.as_str(), self.caller);
+        sql
+    }
+
+    fn statement(&self) -> Option<&DB::Statement> {
+        self.inner.statement()
+    }
+
+    fn take_arguments(&mut self) -> Result<Option<DB::Arguments>, sqlx::error::BoxDynError> {
+        self.inner.take_arguments()
+    }
+
+    fn persistent(&self) -> bool {
+        self.inner.persistent()
+    }
+}
+
+impl<'c, DB: Database, E: Executor<'c, Database = DB>> Executor<'c> for Logged<E> {
+    type Database = DB;
+
+    fn fetch_many<'e, 'q: 'e, Q>(
+        self,
+        query: Q,
+    ) -> BoxStream<'e, sqlx::Result<Either<DB::QueryResult, DB::Row>>>
+    where
+        'c: 'e,
+        Q: 'q + Execute<'q, DB>,
+    {
+        self.inner.fetch_many(Logged {
+            inner: query,
+            caller: self.caller,
+        })
+    }
+
+    fn fetch_optional<'e, 'q: 'e, Q>(self, query: Q) -> BoxFuture<'e, sqlx::Result<Option<DB::Row>>>
+    where
+        'c: 'e,
+        Q: 'q + Execute<'q, DB>,
+    {
+        self.inner.fetch_optional(Logged {
+            inner: query,
+            caller: self.caller,
+        })
+    }
+
+    fn prepare_with<'e>(
+        self,
+        sql: SqlStr,
+        parameters: &'e [DB::TypeInfo],
+    ) -> BoxFuture<'e, sqlx::Result<DB::Statement>>
+    where
+        'c: 'e,
+    {
+        self.inner.prepare_with(sql, parameters)
+    }
+
+    fn describe<'e>(self, sql: SqlStr) -> BoxFuture<'e, sqlx::Result<Describe<DB>>>
+    where
+        'c: 'e,
+    {
+        self.inner.describe(sql)
+    }
+}
 
 /// Fetch all matching rows.
 ///
@@ -118,11 +201,9 @@ pub fn log_query(sql: &str) {
 /// ```
 #[macro_export]
 macro_rules! sqlx_fetch_all {
-    ($exec:expr, $q:expr) => {{
-        let __q = $q;
-        $crate::sqlxhelper::logging::log_query(__q.sql());
-        __q.fetch_all($exec)
-    }};
+    ($exec:expr, $q:expr) => {
+        ($q).fetch_all($crate::sqlxhelper::logging::Logged::new($exec))
+    };
 }
 
 /// Fetch exactly one row (returns an error if zero or more than one row found).
@@ -135,11 +216,9 @@ macro_rules! sqlx_fetch_all {
 /// ```
 #[macro_export]
 macro_rules! sqlx_fetch_one {
-    ($exec:expr, $q:expr) => {{
-        let __q = $q;
-        $crate::sqlxhelper::logging::log_query(__q.sql());
-        __q.fetch_one($exec)
-    }};
+    ($exec:expr, $q:expr) => {
+        ($q).fetch_one($crate::sqlxhelper::logging::Logged::new($exec))
+    };
 }
 
 /// Fetch zero or one row (`None` if not found, error if more than one).
@@ -152,11 +231,9 @@ macro_rules! sqlx_fetch_one {
 /// ```
 #[macro_export]
 macro_rules! sqlx_fetch_optional {
-    ($exec:expr, $q:expr) => {{
-        let __q = $q;
-        $crate::sqlxhelper::logging::log_query(__q.sql());
-        __q.fetch_optional($exec)
-    }};
+    ($exec:expr, $q:expr) => {
+        ($q).fetch_optional($crate::sqlxhelper::logging::Logged::new($exec))
+    };
 }
 
 /// Execute a statement (INSERT / UPDATE / DELETE) and return the query result.
@@ -170,11 +247,9 @@ macro_rules! sqlx_fetch_optional {
 /// ```
 #[macro_export]
 macro_rules! sqlx_execute {
-    ($exec:expr, $q:expr) => {{
-        let __q = $q;
-        $crate::sqlxhelper::logging::log_query(__q.sql());
-        __q.execute($exec)
-    }};
+    ($exec:expr, $q:expr) => {
+        ($q).execute($crate::sqlxhelper::logging::Logged::new($exec))
+    };
 }
 
 /// Fetch a single scalar value.
@@ -187,11 +262,9 @@ macro_rules! sqlx_execute {
 /// ```
 #[macro_export]
 macro_rules! sqlx_fetch_scalar {
-    ($exec:expr, $q:expr) => {{
-        let __q = $q;
-        $crate::sqlxhelper::logging::log_query(__q.sql());
-        __q.fetch_one($exec)
-    }};
+    ($exec:expr, $q:expr) => {
+        ($q).fetch_one($crate::sqlxhelper::logging::Logged::new($exec))
+    };
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -243,6 +316,47 @@ mod tests {
     }
 
     // ── tests ─────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn logging_preserves_sql_bindings_and_statement_cache_setting() {
+        use sqlx::{Arguments, Postgres};
+
+        let _guard = lock_log_state();
+        set_sql_logging(true);
+        let (sub, buf) = make_capture_subscriber();
+        tracing::subscriber::with_default(sub, || {
+            let mut query = Logged::new(
+                sqlx::query::<Postgres>("SELECT $1")
+                    .bind(42)
+                    .persistent(false),
+            );
+            assert!(!query.persistent());
+            assert_eq!(query.take_arguments().unwrap().unwrap().len(), 1);
+            assert_eq!(query.sql().as_str(), "SELECT $1");
+        });
+        set_sql_logging(false);
+        let output = String::from_utf8_lossy(&buf.lock().unwrap()).into_owned();
+        assert!(
+            output.contains("logging.rs") && output.contains("SELECT $1"),
+            "{output}"
+        );
+    }
+
+    #[tokio::test]
+    async fn query_macros_accept_typed_and_mapped_queries() {
+        let pool = sqlx::PgPool::connect_lazy("postgres://localhost/test").unwrap();
+        drop(sqlx_fetch_all!(
+            &pool,
+            sqlx::query_as::<_, (i32,)>("SELECT 1")
+        ));
+        drop(sqlx_fetch_one!(&pool, sqlx::query("SELECT 2").map(|_| ())));
+        drop(sqlx_fetch_optional!(&pool, sqlx::query("SELECT 3")));
+        drop(sqlx_execute!(&pool, sqlx::query("SELECT 4")));
+        drop(sqlx_fetch_scalar!(
+            &pool,
+            sqlx::query_scalar::<_, i32>("SELECT $1").bind(42)
+        ));
+    }
 
     #[test]
     fn test_sql_logging_override() {

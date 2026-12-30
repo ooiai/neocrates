@@ -16,7 +16,7 @@ See also: [root README](../../README.md), [awss3 guide](../awss3/README.md), [aw
 Enable with:
 
 ```toml
-neocrates = { version = "0.1", default-features = false, features = ["aws"] }
+neocrates = { version = "0.3", default-features = false, features = ["aws"] }
 ```
 
 Practical notes:

@@ -11,7 +11,7 @@ See also: [root README](../../README.md)
 Enable with:
 
 ```toml
-neocrates = { version = "0.1", default-features = false, features = ["web"] }
+neocrates = { version = "0.3", default-features = false, features = ["web"] }
 ```
 
 ---

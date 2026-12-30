@@ -97,9 +97,11 @@ async fn ensure_database_exists(url: &str) -> SqlxResult<()> {
         info!("Database '{}' already exists", db_name);
     } else {
         let sanitized = db_name.replace('"', "\"\"");
-        sqlx::query(&format!("CREATE DATABASE \"{}\"", sanitized))
-            .execute(&system_pool)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE DATABASE \"{sanitized}\""
+        )))
+        .execute(&system_pool)
+        .await?;
         info!("Database '{}' created", db_name);
     }
 

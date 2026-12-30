@@ -9,7 +9,7 @@ See also: [root README](../../README.md)
 ## Enable the Feature
 
 ```toml
-neocrates = { version = "0.1", default-features = false, features = ["sqlx"] }
+neocrates = { version = "0.3", default-features = false, features = ["sqlx"] }
 ```
 
 ---

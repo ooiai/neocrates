@@ -15,7 +15,7 @@ See also: [root README](../../README.md)
 Enable with:
 
 ```toml
-neocrates = { version = "0.1", default-features = false, features = ["web", "captcha", "redis"] }
+neocrates = { version = "0.3", default-features = false, features = ["web", "captcha", "redis"] }
 ```
 
 For an HTTP demo, see: [`../../examples/captcha_example.rs`](../../examples/captcha_example.rs)

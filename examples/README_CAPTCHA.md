@@ -18,7 +18,7 @@
 
 ```toml
 [dependencies]
-neocrates = { version = "0.1", features = ["web", "redis"] }
+neocrates = { version = "0.3", features = ["web", "redis"] }
 ```
 
 ### 环境准备

@@ -49,25 +49,25 @@ The crate has a few **practical** combinations that are safer than turning on is
 ```toml
 [dependencies]
 # Explore everything
-neocrates = { version = "0.1", features = ["full"] }
+neocrates = { version = "0.3", features = ["full"] }
 
 # Web API foundation
-neocrates = { version = "0.1", default-features = false, features = ["web", "logger"] }
+neocrates = { version = "0.3", default-features = false, features = ["web", "logger"] }
 
 # Redis-backed auth + captcha
-neocrates = { version = "0.1", default-features = false, features = ["web", "redis", "auth", "captcha"] }
+neocrates = { version = "0.3", default-features = false, features = ["web", "redis", "auth", "captcha"] }
 
 # PostgreSQL with Diesel
-neocrates = { version = "0.1", default-features = false, features = ["diesel"] }
+neocrates = { version = "0.3", default-features = false, features = ["diesel"] }
 
 # PostgreSQL with SQLx
-neocrates = { version = "0.1", default-features = false, features = ["sqlx"] }
+neocrates = { version = "0.3", default-features = false, features = ["sqlx"] }
 
 # Low-level S3-compatible client
-neocrates = { version = "0.1", default-features = false, features = ["awss3"] }
+neocrates = { version = "0.3", default-features = false, features = ["awss3"] }
 
 # SMS OTP flow
-neocrates = { version = "0.1", default-features = false, features = ["sms", "redis", "web"] }
+neocrates = { version = "0.3", default-features = false, features = ["sms", "redis", "web"] }
 ```
 
 Notes:
@@ -147,7 +147,7 @@ fn password_demo() -> Result<(), neocrates::argon2::password_hash::Error> {
 Recommended features:
 
 ```toml
-neocrates = { version = "0.1", default-features = false, features = ["web", "logger", "crypto"] }
+neocrates = { version = "0.3", default-features = false, features = ["web", "logger", "crypto"] }
 ```
 
 Suggested flow:
@@ -282,7 +282,7 @@ Related module docs:
 Recommended features:
 
 ```toml
-neocrates = { version = "0.1", default-features = false, features = ["web", "redis", "auth", "captcha"] }
+neocrates = { version = "0.3", default-features = false, features = ["web", "redis", "auth", "captcha"] }
 ```
 
 Step-by-step:
@@ -381,7 +381,7 @@ Related module docs:
 Recommended features:
 
 ```toml
-neocrates = { version = "0.1", default-features = false, features = ["sms", "redis", "web"] }
+neocrates = { version = "0.3", default-features = false, features = ["sms", "redis", "web"] }
 ```
 
 Suggested flow:

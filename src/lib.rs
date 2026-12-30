@@ -1,4 +1,4 @@
-#![doc(html_root_url = "https://docs.rs/neocrates/0.1.2")]
+#![doc(html_root_url = "https://docs.rs/neocrates/0.3.0")]
 #![allow(missing_docs)]
 #![allow(rustdoc::missing_crate_level_docs)]
 

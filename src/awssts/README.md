@@ -11,7 +11,7 @@ See also: [root README](../../README.md), [high-level aws guide](../aws/README.m
 Enable with:
 
 ```toml
-neocrates = { version = "0.1", default-features = false, features = ["awssts"] }
+neocrates = { version = "0.3", default-features = false, features = ["awssts"] }
 ```
 
 You also get this module through the broader `aws` feature.
